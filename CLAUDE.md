@@ -32,7 +32,12 @@ my own rating, and a "watched" flag. Personal, non-commercial use only. Used mai
 - Sort by IMDb rating, votes, year, my rating, title
 - Tap a title: details, set my rating (1–10), toggle watched
 - Mobile-first UI: cards, slide-up filter panel, installable (PWA)
-- User data (my rating, watched, watched date) stored separately from the catalog so refreshes never overwrite it.
+- Bottom tabs: Browse | Upcoming (movies releasing in the next 12 months, TMDB discover → `upcoming.json`)
+  | Watchlist | Watched (list with my rating + watched date, totals).
+- Watchlist flag per title (also for upcoming movies, keyed `tm<tmdbId>` until an IMDb id exists); marking watched
+  removes it from the watchlist.
+- User data (my rating, watched, watched date, watchlist + date added, plus a small title snapshot so lists still
+  render if a title leaves the catalog) stored separately from the catalog so refreshes never overwrite it.
 
 ## Hosting — decided
 - **B, on GitHub Pages** (repo is public, so Pages is free): `.github/workflows/build-and-deploy.yml` runs the

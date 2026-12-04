@@ -30,25 +30,11 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg>
       </button>
     </div>
-    <div class="quick" id="quick">
-      <button data-quick="all" class="chip on">All</button>
-      <button data-quick="movie" class="chip">Movies</button>
-      <button data-quick="tv" class="chip">Series</button>
-      <button data-quick="unwatched" class="chip">Not watched</button>
-      <button data-quick="watched" class="chip">Watched</button>
-      <button data-quick="rated" class="chip">Rated by me</button>
-    </div>
+    <div class="quick" id="quick"></div>
     <div class="statusrow">
       <span id="resultCount">Loading…</span>
       <label class="sort">
-        <select id="sort" aria-label="Sort by">
-          <option value="rating">IMDb rating</option>
-          <option value="votes">Votes</option>
-          <option value="year">Year</option>
-          <option value="my">My rating</option>
-          <option value="watched">Watched date</option>
-          <option value="title">Title</option>
-        </select>
+        <select id="sort" aria-label="Sort by"></select>
         <button id="sortDir" class="dirbtn" aria-label="Sort direction">↓</button>
       </label>
     </div>
@@ -59,8 +45,15 @@
   <main>
     <ul id="list" class="list"></ul>
     <div id="sentinel" class="sentinel"></div>
-    <div id="empty" class="empty" hidden>No titles match these filters.</div>
+    <div id="empty" class="empty" hidden></div>
   </main>
+
+  <nav class="tabs" id="tabs" aria-label="Sections">
+    <button data-view="browse" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z"/></svg><span>Browse</span></button>
+    <button data-view="upcoming"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h2v2h6V2h2v2h3v18H4V4h3zm-1 8v10h12V10zm2 2h3v3H8z"/></svg><span>Upcoming</span></button>
+    <button data-view="watchlist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h12v20l-6-4-6 4z"/></svg><span>Watchlist</span><i id="cntWatchlist"></i></button>
+    <button data-view="watched"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg><span>Watched</span><i id="cntWatched"></i></button>
+  </nav>
 
   <div id="scrim" class="scrim" hidden></div>
 

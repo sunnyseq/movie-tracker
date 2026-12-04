@@ -358,6 +358,66 @@ def build_output(titles: list[dict], extra: dict[str, dict], out: Path, min_vote
         f"({with_country:,} enriched from TMDB) + {DETAIL_SHARDS} detail shards")
 
 
+# --------------------------------------------------------------------------- upcoming
+
+UPCOMING_COUNTRIES = {  # origin country -> pages of 20 (most popular first)
+    "IN": 8, "US": 6, "KR": 3, "GB": 3, "JP": 3, "CN": 3, "FR": 3, "ES": 3,
+    "DE": 2, "IT": 2, "AU": 2, "MX": 2, "BR": 2, "HK": 2, "TW": 2, "TR": 1, "TH": 1,
+}
+GLOBAL_PAGES = 15
+
+
+def build_upcoming(tmdb: Tmdb, out: Path, days: int = 365) -> None:
+    """Popular movies releasing in the next `days` days -> <out>/upcoming.json."""
+    today = datetime.now(timezone.utc).date()
+    end = today.fromordinal(today.toordinal() + days)
+    base = {"primary_release_date.gte": today.isoformat(), "primary_release_date.lte": end.isoformat(),
+            "sort_by": "popularity.desc", "include_adult": "false", "include_video": "false"}
+    genre_names = {g["id"]: g["name"] for g in (tmdb.get("/genre/movie/list") or {}).get("genres", [])}
+
+    found: dict[int, dict] = {}
+    queries = [({}, GLOBAL_PAGES)] + [({"with_origin_country": cc}, n) for cc, n in UPCOMING_COUNTRIES.items()]
+    for extra, pages in queries:
+        for page in range(1, pages + 1):
+            res = tmdb.get("/discover/movie", page=page, **base, **extra) or {}
+            for m in res.get("results", []):
+                if m.get("poster_path") and m.get("release_date"):
+                    found.setdefault(m["id"], m)
+            if page >= res.get("total_pages", 0):
+                break
+    log(f"Upcoming: {len(found):,} candidate movies, fetching details ...")
+
+    def detail(tmdb_id):
+        return tmdb.get(f"/movie/{tmdb_id}", append_to_response="release_dates")
+
+    items = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for m, d in zip(found.values(), pool.map(detail, list(found))):
+            d = d or {}
+            countries = d.get("origin_country") or [c["iso_3166_1"] for c in d.get("production_countries", [])]
+            country = countries[0] if countries else None
+            cert, cert_cc = pick_movie_cert(d.get("release_dates"), country)
+            items.append({
+                "tmdb": m["id"], "imdb": d.get("imdb_id") or None,
+                "title": m.get("title"),
+                "orig": m.get("original_title") if m.get("original_title") != m.get("title") else None,
+                "date": d.get("release_date") or m["release_date"],
+                "country": country, "lang": m.get("original_language"),
+                "genres": [genre_names.get(g, "") for g in m.get("genre_ids", []) if g in genre_names],
+                "runtime": d.get("runtime") or None,
+                "poster": m["poster_path"], "overview": (m.get("overview") or "").strip(),
+                "cert": f"{cert_cc}:{cert}" if cert else None,
+                "pop": round(m.get("popularity") or 0, 1),
+            })
+    items = [i for i in items if today.isoformat() <= (i["date"] or "") <= end.isoformat()]
+    items.sort(key=lambda i: (i["date"], -i["pop"]))
+    write_json(out / "upcoming.json", {
+        "v": 1, "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "from": today.isoformat(), "to": end.isoformat(), "items": items,
+    })
+    log(f"Wrote {out / 'upcoming.json'}: {len(items):,} upcoming movies")
+
+
 # --------------------------------------------------------------------------- main
 
 def main(argv=None) -> None:
@@ -373,6 +433,7 @@ def main(argv=None) -> None:
     p.add_argument("--refresh-days", type=float, default=120, help="re-fetch TMDB data older than this")
     p.add_argument("--retry-missing-days", type=float, default=30, help="retry titles TMDB did not know after this")
     p.add_argument("--max-refresh", type=int, default=1500, help="max stale titles to re-fetch per run")
+    p.add_argument("--upcoming-days", type=int, default=365, help="upcoming movies window (0 = skip)")
     args = p.parse_args(argv)
 
     files = download_imdb(args.cache_dir / "imdb", args.imdb_max_age_hours)
@@ -385,6 +446,13 @@ def main(argv=None) -> None:
     cache = Cache(args.cache_dir / "tmdb_cache.sqlite")
     extra = enrich(titles, cache, tmdb, args)
     build_output(titles, extra, args.out, args.min_votes)
+    if tmdb and args.upcoming_days > 0:
+        try:
+            build_upcoming(tmdb, args.out, args.upcoming_days)
+        except SystemExit:
+            raise
+        except Exception as e:  # never lose the main catalog because of this
+            log(f"WARNING: upcoming movies failed: {e}")
 
 
 if __name__ == "__main__":

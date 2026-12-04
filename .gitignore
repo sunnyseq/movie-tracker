@@ -6,3 +6,4 @@ web/data/details/
 __pycache__/
 *.pyc
 .env
+web/data/upcoming.json
