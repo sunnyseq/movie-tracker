@@ -16,6 +16,7 @@ BASICS = [
     "tt0112870\tmovie\tDilwale Dulhania Le Jayenge\tDilwale Dulhania Le Jayenge\t0\t1995\t\\N\t189\tDrama,Romance",
     "tt4786824\ttvSeries\tThe Crown\tThe Crown\t0\t2016\t2023\t58\tBiography,Drama,History",
     "tt9999998\tmovie\tObscure Film\tObscure Film\t0\t2001\t\\N\t90\tComedy",
+    "tt9999997\tmovie\tMarathi Gem\tMarathi Gem\t0\t2019\t\\N\t120\tDrama",
     "tt9999999\ttvEpisode\tSome Episode\tSome Episode\t0\t2001\t\\N\t30\tComedy",
 ]
 RATINGS = [
@@ -24,6 +25,7 @@ RATINGS = [
     "tt0112870\t8.0\t75000",
     "tt4786824\t8.6\t250000",
     "tt9999998\t6.0\t12",
+    "tt9999997\t7.9\t40",
     "tt9999999\t7.0\t5000",
 ]
 
@@ -51,6 +53,11 @@ TV_DETAIL = {
 
 
 def fake_get(self, path, **params):
+    if path == "/discover/movie" and params.get("with_original_language") == "mr":
+        return {"total_pages": 1, "results": [{"id": 555}]}
+    if path == "/movie/555":
+        return {"id": 555, "imdb_id": "tt9999997", "origin_country": ["IN"], "original_language": "mr",
+                "poster_path": "/gem.jpg", "overview": "A Marathi film."}
     if path == "/find/tt0112870":
         return {"movie_results": [{"id": 19404}], "tv_results": []}
     if path == "/find/tt4786824":
@@ -79,7 +86,9 @@ class EtlTest(unittest.TestCase):
             cat = json.loads((tmp / "out" / "titles.json").read_text())
             f = {name: i for i, name in enumerate(cat["fields"])}
             rows = {r[f["id"]]: r for r in cat["rows"]}
-            self.assertEqual(set(rows), {111161, 112870, 4786824})  # obscure + episode dropped
+            # obscure + episode dropped; the 40-vote Marathi film is kept (ALL_VOTES_LANGS defaults to mr)
+            self.assertEqual(set(rows), {111161, 112870, 4786824, 9999997})
+            self.assertEqual(cat["langs"][rows[9999997][f["lang"]]], "mr")
 
             ddlj = rows[112870]
             self.assertEqual(cat["countries"][ddlj[f["country"]]], "IN")

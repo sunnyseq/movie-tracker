@@ -307,6 +307,101 @@ def enrich(titles: list[dict], cache: Cache, tmdb: Tmdb | None, args) -> dict[st
     return {i: d for i, (_, ok, d) in cached.items() if ok and d}
 
 
+# --------------------------------------------------------------------------- languages below the vote threshold
+
+def discover_language(tmdb: Tmdb, kind: str, lang: str) -> set[int]:
+    """Every TMDB id of `kind` ("movie"/"tv") whose original language is `lang`.
+    /discover stops at 500 pages, so a date range with more results than that is split in two."""
+    date_key = "primary_release_date" if kind == "movie" else "first_air_date"
+    ids: set[int] = set()
+
+    def walk(lo: int, hi: int) -> None:
+        params = {"with_original_language": lang, "sort_by": "popularity.desc", "include_adult": "false",
+                  f"{date_key}.gte": f"{lo}-01-01", f"{date_key}.lte": f"{hi}-12-31"}
+        first = tmdb.get(f"/discover/{kind}", page=1, **params) or {}
+        pages = first.get("total_pages", 0)
+        if pages > 500 and hi > lo:
+            mid = (lo + hi) // 2
+            walk(lo, mid)
+            walk(mid + 1, hi)
+            return
+        ids.update(m["id"] for m in first.get("results", []))
+        for page in range(2, min(pages, 500) + 1):
+            ids.update(m["id"] for m in (tmdb.get(f"/discover/{kind}", page=page, **params) or {}).get("results", []))
+
+    walk(1890, datetime.now(timezone.utc).year + 2)
+    # Titles with no date at all are not matched by a date range: one undated pass, capped.
+    params = {"with_original_language": lang, "sort_by": "popularity.desc", "include_adult": "false"}
+    first = tmdb.get(f"/discover/{kind}", page=1, **params) or {}
+    if first.get("total_pages", 0) <= 500:
+        ids.update(m["id"] for m in first.get("results", []))
+        for page in range(2, first.get("total_pages", 0) + 1):
+            ids.update(m["id"] for m in (tmdb.get(f"/discover/{kind}", page=page, **params) or {}).get("results", []))
+    return ids
+
+
+def language_titles(tmdb: Tmdb | None, cache: Cache, langs: list[str], workers: int,
+                    retry_days: float = 30, rediscover_days: float = 7) -> set[str]:
+    """IMDb ids of every TMDB title in `langs`. Their TMDB details are stored in the main cache on the way,
+    so enrich() does not look them up again. Mapping is cached; only new TMDB ids cost a detail call."""
+    if not langs:
+        return set()
+    cache.db.execute("CREATE TABLE IF NOT EXISTS langmap (kind TEXT, tmdb_id INTEGER, lang TEXT, imdb_id TEXT, "
+                     "fetched_at REAL, PRIMARY KEY (kind, tmdb_id))")
+    cache.db.execute("CREATE TABLE IF NOT EXISTS langscan (lang TEXT, kind TEXT, at REAL, PRIMARY KEY (lang, kind))")
+    scanned = {(lg, k): at for lg, k, at in cache.db.execute("SELECT lang, kind, at FROM langscan")}
+    known = {(k, i): (lg, imdb, f) for k, i, lg, imdb, f in
+             cache.db.execute("SELECT kind, tmdb_id, lang, imdb_id, fetched_at FROM langmap")}
+    if tmdb:
+        now = time.time()
+        todo = []
+        for lang in langs:
+            for kind in ("movie", "tv"):
+                if now - scanned.get((lang, kind), 0) < rediscover_days * 86400:
+                    continue  # the full list is re-scanned weekly; new releases are picked up then
+                found = discover_language(tmdb, kind, lang)
+                cache.db.execute("INSERT OR REPLACE INTO langscan VALUES (?, ?, ?)", (lang, kind, now))
+                fresh = [i for i in found if (kind, i) not in known
+                         or (not known[(kind, i)][1] and now - known[(kind, i)][2] > retry_days * 86400)]
+                log(f"Language {lang}/{kind}: {len(found):,} on TMDB, {len(fresh):,} to look up")
+                todo += [(kind, i, lang) for i in fresh]
+
+        def one(item):
+            kind, tmdb_id, lang = item
+            if kind == "movie":
+                d = tmdb.get(f"/movie/{tmdb_id}", append_to_response="release_dates")
+                return item, d, (d or {}).get("imdb_id"), extract_movie(d) if d else None
+            d = tmdb.get(f"/tv/{tmdb_id}", append_to_response="content_ratings,external_ids")
+            return item, d, ((d or {}).get("external_ids") or {}).get("imdb_id"), extract_tv(d) if d else None
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for n, ((kind, tmdb_id, lang), d, imdb_id, data) in enumerate(pool.map(one, todo), 1):
+                if d is None:
+                    continue  # failed; retried next run
+                imdb_id = imdb_id if imdb_id and imdb_id.startswith("tt") else None
+                cache.db.execute("INSERT OR REPLACE INTO langmap VALUES (?, ?, ?, ?, ?)",
+                                 (kind, tmdb_id, lang, imdb_id, time.time()))
+                known[(kind, tmdb_id)] = (lang, imdb_id, time.time())
+                if imdb_id and data:
+                    cache.put(imdb_id, data)
+                if n % 500 == 0:
+                    cache.commit()
+                    log(f"  {n:,}/{len(todo):,}")
+        cache.commit()
+    return {imdb for lg, imdb, _ in known.values() if imdb and lg in langs}
+
+
+def log_language_report(titles: list[dict], extra: dict[str, dict], langs: list[str]) -> None:
+    """A few lines in the build log to sanity-check language data."""
+    for lang in langs:
+        rows = [t for t in titles if (extra.get(t["id"]) or {}).get("lang") == lang]
+        low = sum(1 for t in rows if t["votes"] < 1000)
+        log(f"Language {lang}: {len(rows):,} titles in the catalog ({low:,} with fewer than 1,000 votes). Most voted:")
+        for t in sorted(rows, key=lambda t: -t["votes"])[:12]:
+            e = extra[t["id"]]
+            log(f"  {t['title']!r} ({t['year']}) orig={t['orig']!r} country={e.get('country')} votes={t['votes']:,}")
+
+
 # --------------------------------------------------------------------------- where to watch, languages, seasons
 
 def extract_extra(d: dict, countries: list[str]) -> dict:
@@ -586,6 +681,11 @@ def main(argv=None) -> None:
     p.add_argument("--retry-missing-days", type=float, default=30, help="retry titles TMDB did not know after this")
     p.add_argument("--max-refresh", type=int, default=1500, help="max stale titles to re-fetch per run")
     p.add_argument("--upcoming-days", type=int, default=365, help="upcoming movies window (0 = skip)")
+    p.add_argument("--all-votes-langs", default=os.environ.get("ALL_VOTES_LANGS", "mr"),
+                   help="comma-separated original languages (ISO 639-1) kept whatever their vote count, "
+                        "e.g. 'mr,gu' ('' = none)")
+    p.add_argument("--all-votes-min", type=int, default=int(os.environ.get("ALL_VOTES_MIN", 1)),
+                   help="minimum IMDb votes for titles in --all-votes-langs (default 1 = any rated title)")
     p.add_argument("--watch-countries", default=os.environ.get("WATCH_COUNTRIES", "IN,US,GB"),
                    help="comma-separated countries for where-to-watch data ('' = skip)")
     p.add_argument("--watch-refresh-days", type=float, default=10, help="re-fetch where-to-watch data older than this")
@@ -593,7 +693,9 @@ def main(argv=None) -> None:
     args = p.parse_args(argv)
 
     files = download_imdb(args.cache_dir / "imdb", args.imdb_max_age_hours)
-    titles = load_imdb(files["title.basics.tsv.gz"], files["title.ratings.tsv.gz"], args.min_votes)
+    all_langs = [c.strip().lower() for c in args.all_votes_langs.split(",") if c.strip()]
+    floor = min(args.min_votes, args.all_votes_min) if all_langs else args.min_votes
+    titles = load_imdb(files["title.basics.tsv.gz"], files["title.ratings.tsv.gz"], floor)
 
     key = os.environ.get("TMDB_API_KEY", "").strip()
     tmdb = Tmdb(key, args.rate) if key and not args.no_tmdb else None
@@ -601,9 +703,15 @@ def main(argv=None) -> None:
         log("WARNING: TMDB_API_KEY not set - building without countries/posters/certificates")
     cache = Cache(args.cache_dir / "tmdb_cache.sqlite")
     args.watch_countries = [c.strip().upper() for c in args.watch_countries.split(",") if c.strip()]
+    if all_langs:
+        keep = language_titles(tmdb, cache, all_langs, args.workers)
+        titles = [t for t in titles if t["votes"] >= args.min_votes or t["id"] in keep]
+        log(f"Kept {len(titles):,} titles: >= {args.min_votes:,} votes, plus {', '.join(all_langs)} titles "
+            f"with >= {args.all_votes_min:,} votes")
     extra = enrich(titles, cache, tmdb, args)
     more = enrich_extra(titles, extra, cache, tmdb, args)
     build_output(titles, extra, args.out, args.min_votes, more, args.watch_countries)
+    log_language_report(titles, extra, all_langs)
     if tmdb and args.upcoming_days > 0:
         try:
             build_upcoming(tmdb, args.out, args.upcoming_days)

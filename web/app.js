@@ -138,6 +138,14 @@
     return { items, from: raw.from, to: raw.to, generated: raw.generated };
   }
 
+  // "🇮🇳 Marathi", "🇫🇷 France · French", "🇺🇸 Hollywood (US)": where a title is from, plus its original
+  // language when the industry name doesn't already say it.
+  function origin(t) {
+    const where = t.country ? `${flag(t.country)} ${t.region}` : "";
+    const implied = !t.lang || (t.country === "IN" && INDIAN[t.lang]) || (t.lang === "en" && t.country !== "IN");
+    return implied ? where : [where, langNames(t.lang)].filter(Boolean).join(" · ");
+  }
+
   function regionOf(cc, lang) {
     if (!cc) return "Unknown";
     if (cc === "US") return "Hollywood (US)";
@@ -528,7 +536,7 @@
   function cardHTML(t) {
     const u = user[t.id] || {}, v = views.current;
     const meta = [yearText(t), TYPE_LABEL[t.type], t.runtime ? `${t.runtime}m` : "",
-      t.country ? `${flag(t.country)} ${t.region}` : ""].filter(Boolean).join(" · ");
+      origin(t)].filter(Boolean).join(" · ");
     const genres = genresOf(t).slice(0, 3).join(", ");
     const cert = certText(t);
     let extra = "";
@@ -587,7 +595,7 @@
   }
 
   function rowHTML(t) {
-    const sub = [yearText(t), TYPE_LABEL[t.type], t.country ? `${flag(t.country)} ${t.region}` : ""].filter(Boolean).join(" · ");
+    const sub = [yearText(t), TYPE_LABEL[t.type], origin(t)].filter(Boolean).join(" · ");
     const score = t.upcoming ? `<span class="soon">${countdown(t).replace("In ", "")}</span>`
       : t.rating != null ? `<b class="imdb">★ ${t.rating.toFixed(1)}</b>` : `<span class="stub">—</span>`;
     return `<li class="row" data-id="${esc(t.id)}">
@@ -865,7 +873,7 @@
     const link = k && cc ? `https://www.themoviedb.org/${k[0] === "m" ? "movie" : "tv"}/${k.slice(1)}/watch?locale=${cc}` : null;
     const langs = !d ? "Loading…" : d.sl && d.sl.length ? [...new Set(d.sl.map(langNames))].join(", ") : t.lang ? langNames(t.lang) : "—";
     return `<div class="dsection"><h4>Where to watch${cc ? ` · ${flag(cc)} ${esc(regionNames(cc))}` : ""}</h4>${body}
-      <p class="wlangs"><b>Languages:</b> ${esc(langs)}</p>
+      <p class="wlangs"><b>Spoken in the original:</b> ${esc(langs)}</p>
       <p class="note">Languages are the title's original spoken languages (TMDB). Each service's own dubs and subtitles
         aren't published in any free data source, so check in the app.
         ${link ? `<a href="${link}" target="_blank" rel="noopener">All offers &amp; links ↗</a> · ` : ""}Streaming data: JustWatch via TMDB.</p></div>`;
@@ -938,7 +946,7 @@
         : t.rating != null ? ["IMDb", `<b style="color:var(--accent)">★ ${t.rating.toFixed(1)}</b> · ${t.votes.toLocaleString()} votes`]
         : ["IMDb", "Not in the current catalog (fewer votes than the threshold)"],
       ["Region", t.country ? `${flag(t.country)} ${esc(t.region)}${t.region !== regionNames(t.country) ? ` · ${esc(regionNames(t.country))}` : ""}` : "Unknown"],
-      ["Language", t.lang ? esc(langNames(t.lang)) : "—"],
+      ["Original language", t.lang ? esc(langNames(t.lang)) : "—"],
       ["Genres", esc(genres) || "—"],
       ["Age rating", certLine],
     ];

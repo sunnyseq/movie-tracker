@@ -7,6 +7,10 @@ my own rating, and a "watched" flag. Personal, non-commercial use only. Used mai
 ## Decisions made
 - **No Rotten Tomatoes scores** (no public API; OMDb's free tier is too slow to cover the catalog).
 - **Skip obscure titles**: keep only titles with at least ~1,000 IMDb votes (adjustable; 5,000 = smaller catalog).
+  Exception: original languages in `ALL_VOTES_LANGS` (default `mr`, Marathi) keep every IMDb-rated title. They are
+  found via TMDB `/discover/{movie,tv}?with_original_language=` (re-scanned weekly, mapping cached in `langmap`).
+- **Language filter = TMDB original language only** (never streaming/dub languages); cards show it when the industry
+  name doesn't already imply it.
 - **Censor/age rating = each title's home-country certificate** (CBFC for India, MPA for US, BBFC for UK,
   KMRB for Korea, ...). If that country has none, fall back to the US rating and show which country it came from.
 - **TV shows**: a "watched" toggle for the whole show, plus optional season/episode progress (see below).

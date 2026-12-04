@@ -42,7 +42,8 @@ This repo is **public**, so GitHub Pages is free.
 2. **Add the key as a secret**: Repo → **Settings → Secrets and variables → Actions → New repository secret**
    - Name: `TMDB_API_KEY`, Value: your key.
    - Optional: under the **Variables** tab add `MIN_VOTES` (default `1000`; use `5000` for a smaller, faster catalog)
-     and `WATCH_COUNTRIES` (default `IN,US,GB`) for where-to-watch data.
+     and `WATCH_COUNTRIES` (default `IN,US,GB`) for where-to-watch data, and `ALL_VOTES_LANGS` (default `mr`):
+     original languages whose titles are all kept, whatever their vote count (e.g. `mr,gu,bn`).
 3. **Turn on Pages**: Repo → **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 4. **Run the first build**: Repo → **Actions → "Build catalog & deploy to GitHub Pages" → Run workflow**.
    - The **first run takes about 1.5–2 hours**, because it looks up about 90k titles on TMDB. Progress
@@ -153,6 +154,8 @@ In Browse:
 
 ## How the catalog is built
 - IMDb `title.basics` + `title.ratings`: keeps `movie`, `tvSeries`, `tvMiniSeries`, non-adult, `numVotes ≥ MIN_VOTES`.
+  Titles whose original language is in `ALL_VOTES_LANGS` (default Marathi) are kept with any number of votes: TMDB's
+  full list for that language is fetched weekly with `/discover` and matched to IMDb ids.
 - TMDB `/find/{imdb_id}` → `/movie/{id}?append_to_response=release_dates` or
   `/tv/{id}?append_to_response=content_ratings`.
 - **Age rating** = the certificate of the title's home country (`origin_country`, else the first production
