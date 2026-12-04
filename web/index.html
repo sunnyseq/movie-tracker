@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Movie &amp; TV Tracker</title>
+  <meta name="description" content="Personal catalog of movies and TV shows with my ratings and watch list.">
+  <meta name="theme-color" content="#111318">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Tracker">
+  <meta name="referrer" content="no-referrer">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="searchrow">
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"/></svg>
+        <input id="q" type="search" placeholder="Search titles" autocomplete="off" enterkeyhint="search" aria-label="Search titles">
+      </div>
+      <button id="btnFilters" class="iconbtn" aria-label="Filters">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v2H3zm4 6h10v2H7zm3 6h4v2h-4z"/></svg>
+        <span id="filterCount" class="badge" hidden></span>
+      </button>
+      <button id="btnMenu" class="iconbtn" aria-label="Menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg>
+      </button>
+    </div>
+    <div class="quick" id="quick">
+      <button data-quick="all" class="chip on">All</button>
+      <button data-quick="movie" class="chip">Movies</button>
+      <button data-quick="tv" class="chip">Series</button>
+      <button data-quick="unwatched" class="chip">Not watched</button>
+      <button data-quick="watched" class="chip">Watched</button>
+      <button data-quick="rated" class="chip">Rated by me</button>
+    </div>
+    <div class="statusrow">
+      <span id="resultCount">Loading…</span>
+      <label class="sort">
+        <select id="sort" aria-label="Sort by">
+          <option value="rating">IMDb rating</option>
+          <option value="votes">Votes</option>
+          <option value="year">Year</option>
+          <option value="my">My rating</option>
+          <option value="watched">Watched date</option>
+          <option value="title">Title</option>
+        </select>
+        <button id="sortDir" class="dirbtn" aria-label="Sort direction">↓</button>
+      </label>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main>
+    <ul id="list" class="list"></ul>
+    <div id="sentinel" class="sentinel"></div>
+    <div id="empty" class="empty" hidden>No titles match these filters.</div>
+  </main>
+
+  <div id="scrim" class="scrim" hidden></div>
+
+  <!-- Filters sheet -->
+  <section id="sheetFilters" class="sheet" hidden aria-label="Filters">
+    <div class="sheet-head">
+      <button class="linkbtn" id="btnReset">Reset</button>
+      <h2>Filters</h2>
+      <button class="linkbtn strong" data-close>Done</button>
+    </div>
+    <div class="sheet-body" id="filtersBody"></div>
+    <div class="sheet-foot"><button class="primary" data-close id="btnShow">Show results</button></div>
+  </section>
+
+  <!-- Detail sheet -->
+  <section id="sheetDetail" class="sheet tall" hidden aria-label="Title details">
+    <div class="sheet-grip" data-close></div>
+    <div class="sheet-body" id="detailBody"></div>
+  </section>
+
+  <!-- Menu sheet -->
+  <section id="sheetMenu" class="sheet" hidden aria-label="Menu">
+    <div class="sheet-head">
+      <span></span><h2>My data</h2>
+      <button class="linkbtn strong" data-close>Done</button>
+    </div>
+    <div class="sheet-body" id="menuBody"></div>
+  </section>
+
+  <input type="file" id="fileImport" accept="application/json,.json" hidden>
+  <input type="file" id="fileCatalog" accept="application/json,.json" hidden>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

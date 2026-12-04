@@ -1,0 +1,48 @@
+# Movie & TV Tracker — project brief
+
+Personal, IMDb-style catalog of well-known movies and TV shows from all regions
+(Hollywood, Bollywood, Spain, France, UK, Australia, Korea, China, etc.) with filters,
+my own rating, and a "watched" flag. Personal, non-commercial use only. Used mainly on my phone.
+
+## Decisions made
+- **No Rotten Tomatoes scores** (no public API; OMDb's free tier is too slow to cover the catalog).
+- **Skip obscure titles**: keep only titles with at least ~1,000 IMDb votes (adjustable; 5,000 = smaller catalog).
+- **Censor/age rating = each title's home-country certificate** (CBFC for India, MPA for US, BBFC for UK,
+  KMRB for Korea, ...). If that country has none, fall back to the US rating and show which country it came from.
+- **TV shows**: one "watched" toggle for the whole show (no season/episode tracking).
+- Dev environment: WSL on Windows + Docker Desktop, Python available.
+
+## Data sources
+1. **IMDb non-commercial datasets** (https://datasets.imdbws.com/, refreshed daily):
+   - `title.basics.tsv.gz` → tconst, titleType, primaryTitle, originalTitle, startYear, endYear, runtimeMinutes, genres
+   - `title.ratings.tsv.gz` → averageRating, numVotes
+   - Keep titleType in {movie, tvSeries, tvMiniSeries}, isAdult = 0, numVotes >= threshold.
+2. **TMDB API** (free key, non-commercial):
+   - `/find/{imdb_id}?external_source=imdb_id` → TMDB id
+   - Movies: `/movie/{id}?append_to_response=release_dates` → origin_country / production_countries,
+     original_language, poster_path, overview; certification from release_dates for the origin country.
+   - TV: `/tv/{id}?append_to_response=content_ratings` → origin_country, poster_path, overview, rating.
+   - Respect rate limits; cache by IMDb ID; only enrich new titles on each run.
+
+## Filters / features
+- Text search by title
+- Country / industry, year range, genre (multi), movie vs series
+- IMDb rating (min), minimum votes, runtime, home-country age rating
+- My rating, watched / not watched
+- Sort by IMDb rating, votes, year, my rating, title
+- Tap a title: details, set my rating (1–10), toggle watched
+- Mobile-first UI: cards, slide-up filter panel, installable (PWA)
+- User data (my rating, watched, watched date) stored separately from the catalog so refreshes never overwrite it.
+
+## Hosting — decided
+- **B, on GitHub Pages** (repo is public, so Pages is free): `.github/workflows/build-and-deploy.yml` runs the
+  ETL nightly (TMDB cache persisted with actions/cache) and deploys `web/`. Needs the `TMDB_API_KEY` repo secret.
+- Ratings live in browser localStorage per device, with export/import backup. Lambda + DynamoDB sync could come later.
+- Alternatives kept working: `deploy/deploy_s3.sh` (S3 + CloudFront) and `docker-compose.yml` (local nginx).
+
+## Build plan
+1. `etl/build_catalog.py` — download IMDb files, filter, enrich via TMDB, write compact `titles.json`
+   (array-of-arrays + lookup tables to keep size small). Runnable via cron, Docker, or an Airflow DAG.
+2. `web/` — static mobile-first app (vanilla JS or lightweight framework) that loads `titles.json`,
+   filters client-side, and stores user data.
+3. Deploy script for the chosen host.
