@@ -279,14 +279,68 @@ body.docked #btnFilters { display: none; }
 .splash-tag { margin: 0; color: var(--muted); animation: rise .6s .25s ease-out both; }
 .splash-load { margin-top: 34px; display: inline-flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; animation: rise .6s .35s ease-out both; }
 .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
-.splash-who { margin-top: 30px; animation: rise .45s ease-out both; }
-.splash-who h2 { margin: 0 0 18px; font-size: 20px; }
-.who { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; }
-.who button { display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; }
-.who button:hover .avatar, .who button:focus-visible .avatar { outline: 3px solid var(--text); outline-offset: 3px; }
 @keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes rise { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+.splash.ready { cursor: pointer; }
+.splash-go { margin-top: 34px; height: 48px; padding: 0 26px; border-radius: 999px; background: var(--accent); color: var(--accent-ink);
+  font-weight: 700; font-size: 16px; animation: rise .45s ease-out both, glow 2.4s 1s ease-in-out infinite; }
+.splash-go span { display: inline-block; margin-left: 4px; transition: transform .2s; }
+.splash-go:hover span, .splash-go:focus-visible span { transform: translateX(4px); }
+.splash-count { margin: 14px 0 0; min-height: 1.2em; color: var(--muted); font-size: 13px; }
+@keyframes glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(245,197,24,.45); } 50% { box-shadow: 0 0 0 12px rgba(245,197,24,0); } }
+
+/* ---------- "Who's watching?" profile picker over cycling cover art ---------- */
+.gate { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; overflow: hidden; background: #000;
+  opacity: 0; transition: opacity .35s ease; }
+.gate.in { opacity: 1; }
+.gate-bg, .gate-shade { position: absolute; inset: 0; }
+.gate-slide { position: absolute; inset: 0; opacity: 0; transition: opacity 1.4s ease; }
+.gate-slide::before, .gate-slide::after { content: ""; position: absolute; inset: 0; background: var(--img) center / cover no-repeat; }
+.gate-slide::before { display: none; }
+.gate-slide.on { opacity: 1; }
+.gate-slide.on::after { animation: kenburns 9s ease-out both; }
+/* a poster on a wide screen: show it whole, over a blurred, zoomed copy of itself */
+.gate-slide.fit::before { display: block; filter: blur(28px) brightness(.55); transform: scale(1.2); }
+.gate-slide.fit::after { background-size: contain; }
+@keyframes kenburns { from { transform: scale(1.12) translate(1.5%, 1%); } to { transform: scale(1) translate(0, 0); } }
+.gate-shade { background:
+  radial-gradient(70% 60% at 50% 50%, rgba(0,0,0,.25) 0%, rgba(0,0,0,.7) 100%),
+  linear-gradient(180deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,.15) 35%, rgba(0,0,0,.15) 60%, rgba(0,0,0,.85) 100%); }
+.gate-inner { position: relative; text-align: center; padding: 24px; padding-top: calc(24px + var(--safe-top, 0px)); max-width: 900px; }
+.gate h1 { margin: 0 0 28px; font-size: clamp(26px, 5vw, 44px); font-weight: 600; letter-spacing: -.01em; text-shadow: 0 2px 16px rgba(0,0,0,.7); }
+.gate-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: clamp(14px, 3vw, 30px); }
+.gtile { display: flex; flex-direction: column; align-items: center; gap: 10px; width: clamp(96px, 26vw, 150px); color: #c9ccd3;
+  animation: rise .5s ease-out both; }
+.gtile:nth-child(2) { animation-delay: .05s; } .gtile:nth-child(3) { animation-delay: .1s; } .gtile:nth-child(4) { animation-delay: .15s; }
+.gtile:nth-child(n+5) { animation-delay: .2s; }
+.gav { --av: #555; position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 14%;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--av) 85%, #fff 15%), color-mix(in srgb, var(--av) 55%, #000 45%));
+  font-size: clamp(44px, 12vw, 72px); box-shadow: 0 10px 30px rgba(0,0,0,.5); outline: 3px solid transparent; outline-offset: 3px;
+  transition: transform .18s ease, outline-color .18s ease; }
+.gname { font-size: clamp(14px, 3.4vw, 18px); font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-shadow: 0 1px 8px rgba(0,0,0,.8); transition: color .18s; }
+.gtile:focus, .gtile:focus-visible { outline: none; }
+.gtile:hover .gav, .gtile:focus-visible .gav { outline-color: #fff; transform: scale(1.05); }
+.gtile:hover .gname, .gtile:focus-visible .gname { color: #fff; }
+.gadd .gav { background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 2px rgba(255,255,255,.35); backdrop-filter: blur(6px); }
+.gadd .gav svg { width: 46%; height: 46%; fill: #ddd; }
+.gedit { position: absolute; inset: 0; display: none; place-items: center; border-radius: inherit; background: rgba(0,0,0,.55);
+  font-style: normal; font-size: .55em; color: #fff; }
+.gate.manage .gedit { display: grid; }
+.gate-manage { margin-top: 34px; height: 42px; padding: 0 22px; border-radius: 6px; border: 1.5px solid rgba(255,255,255,.55);
+  color: #ddd; letter-spacing: .08em; text-transform: uppercase; font-size: 13px; font-weight: 600; background: rgba(0,0,0,.25); }
+.gate-manage:hover, .gate-manage:focus-visible { color: #fff; border-color: #fff; }
+.gate-manage.done { background: #fff; color: #111; border-color: #fff; }
+.gate-credit { position: absolute; left: 18px; bottom: calc(16px + var(--safe-bottom, 0px)); color: rgba(255,255,255,.7); font-size: 12px;
+  text-shadow: 0 1px 6px #000; pointer-events: none; }
+body.gating { overflow: hidden; }
+/* editing a profile from the picker: the sheet goes on top of it */
+body.gating .scrim { z-index: 95; }
+body.gating .sheet { z-index: 96; }
+body.gating .toast { z-index: 97; bottom: calc(24px + var(--safe-bottom, 0px)); }
+@media (prefers-reduced-motion: reduce) { .gate-slide.on::after { animation: none; } .splash-go { animation: none; } }
 
 /* ---------- profiles ---------- */
 .avatar { --av: var(--accent); display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;

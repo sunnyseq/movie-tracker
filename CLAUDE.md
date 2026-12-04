@@ -9,7 +9,7 @@ my own rating, and a "watched" flag. Personal, non-commercial use only. Used mai
 - **Skip obscure titles**: keep only titles with at least ~1,000 IMDb votes (adjustable; 5,000 = smaller catalog).
 - **Censor/age rating = each title's home-country certificate** (CBFC for India, MPA for US, BBFC for UK,
   KMRB for Korea, ...). If that country has none, fall back to the US rating and show which country it came from.
-- **TV shows**: one "watched" toggle for the whole show (no season/episode tracking).
+- **TV shows**: a "watched" toggle for the whole show, plus optional season/episode progress (see below).
 - Dev environment: WSL on Windows + Docker Desktop, Python available.
 
 ## Data sources
@@ -33,7 +33,12 @@ my own rating, and a "watched" flag. Personal, non-commercial use only. Used mai
 - Tap a title: details, set my rating (1–10), toggle watched
 - Mobile-first UI: cards, slide-up filter panel, installable (PWA)
 - Profiles (device-local): each has its own user data (`mt.user.v1` for the first, `mt.user.v1.<id>` for others),
-  avatar, colour and where-to-watch country; splash screen with "Who's watching?" when there are 2+ profiles.
+  avatar, colour and where-to-watch country.
+- Start-up: splash screen that stays until tapped ("Tap to continue"), then a full-screen Netflix-style "Who's watching?"
+  picker (always shown; add / manage profiles there) over cycling cover art from `data/showcase.json`
+  (TMDB trending/popular backdrops, refreshed each build; falls back to catalog posters). The avatar button reopens it.
+- Updates: the deploy workflow stamps a build number into `index.html` (`?v=` on app.js/styles.css) and `sw.js`;
+  the service worker revalidates (`cache: "no-cache"`) and the page reloads once when a new worker takes over.
 - Where to watch: TMDB watch/providers (JustWatch) for `WATCH_COUNTRIES` → `data/watch/<CC>.json`; spoken languages
   in detail shards (per-service dub/subtitle languages are not available from any free source). Filters: original
   language, streaming service.

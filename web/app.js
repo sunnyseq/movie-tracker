@@ -1159,7 +1159,7 @@
       <p class="note">Each profile has its own ratings, watched list, series progress, watchlist and country.
         Filters and view settings are shared. Profiles live on this device; use ⋮ → Export to copy one to another device.</p>`;
   }
-  $("#btnProfile").onclick = () => { editing = null; renderProfiles(); openSheet("sheetProfiles"); };
+  $("#btnProfile").onclick = () => showGate();
   $("#profilesBody").addEventListener("click", (e) => {
     const b = e.target.closest("button, [data-pick]"); if (!b) return;
     const form = $(".pedit");
@@ -1168,7 +1168,7 @@
     if (b.id === "pAdd") { editing = "new"; renderProfiles(); $("#pName").focus(); return; }
     if (b.dataset.emoji) { $$("[data-emoji]", form).forEach((x) => x.classList.toggle("on", x === b)); $(".pedit-top .avatar").textContent = b.dataset.emoji; return; }
     if (b.dataset.color) { $$("[data-color]", form).forEach((x) => x.classList.toggle("on", x === b)); $(".pedit-top .avatar").style.setProperty("--av", COLORS[b.dataset.color]); return; }
-    if (b.id === "pCancel") { editing = null; renderProfiles(); return; }
+    if (b.id === "pCancel") { editing = null; if (gateOpen()) { closeSheet("sheetProfiles"); return; } renderProfiles(); return; }
     if (b.id === "pSave") {
       const name = $("#pName").value.trim() || "Profile " + (profiles.list.length + (editing === "new" ? 1 : 0));
       const emoji = $("[data-emoji].on", form)?.dataset.emoji || AVATARS[0];
@@ -1178,6 +1178,7 @@
         const id = "p" + Date.now().toString(36);
         profiles.list.push({ id, name, emoji, color, country });
         saveProfiles(); editing = null;
+        if (gateOpen()) { gateManage = false; renderGate(); closeSheet("sheetProfiles"); toast(`Profile "${name}" created`); return; }
         switchProfile(id);
         closeSheet("sheetProfiles");
         return;
@@ -1185,6 +1186,7 @@
       Object.assign(profiles.list.find((x) => x.id === editing), { name, emoji, color, country });
       saveProfiles(); editing = null;
       updateAvatar(); loadWatch(); renderProfiles();
+      if (gateOpen()) { renderGate(); closeSheet("sheetProfiles"); }
       toast("Profile saved");
       return;
     }
@@ -1196,23 +1198,20 @@
       saveProfiles(); editing = null;
       if (profiles.active === p.id) switchProfile(profiles.list[0].id, true);
       renderProfiles(); toast("Profile deleted");
+      if (gateOpen()) { renderGate(); closeSheet("sheetProfiles"); }
     }
   });
 
   // ------------------------------------------------------------------ splash
-  const splashStart = performance.now();
+  // Stays up until the user taps "Tap to continue", then hands over to the profile picker.
   function splashReady(msg) {
-    $("#splashMsg").textContent = msg;
-    const wait = Math.max(0, 1300 - (performance.now() - splashStart));
-    setTimeout(() => {
-      if (profiles.list.length > 1) {
-        $("#splashLoad").hidden = true;
-        const who = $("#splashWho");
-        who.innerHTML = `<h2>Who's watching?</h2><div class="who">${profiles.list.map((p) =>
-          `<button data-who="${esc(p.id)}">${avatarHTML(p, "big")}<span>${esc(p.name)}</span></button>`).join("")}</div>`;
-        who.hidden = false;
-      } else hideSplash();
-    }, wait);
+    $("#splashLoad").hidden = true;
+    $("#splashCount").textContent = msg;
+    const go = $("#splashGo");
+    go.hidden = false;
+    $("#splash").classList.add("ready");
+    loadShowcase();   // fetch the cover art while the splash is up
+    setTimeout(() => go.focus({ preventScroll: true }), 50);
   }
   function hideSplash() {
     const sp = $("#splash");
@@ -1220,11 +1219,105 @@
     sp.classList.add("out");
     setTimeout(() => sp.remove(), 450);
   }
-  $("#splashWho").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-who]"); if (!b) return;
-    if (b.dataset.who !== profiles.active) switchProfile(b.dataset.who, true);
-    hideSplash();
+  function leaveSplash() {
+    if (!$("#splash.ready") || $("#splash.out")) return;
+    showGate(); hideSplash();
+  }
+  $("#splash").addEventListener("click", leaveSplash);
+
+  // ------------------------------------------------------------------ profile picker ("Who's watching?")
+  let showcaseLoading = null, showcase = [], slideIdx = 0, slideTimer = null, slideFront = 0, gateManage = false;
+  const gateOpen = () => !$("#gate").hidden;
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  function loadShowcase() {
+    if (showcaseLoading) return showcaseLoading;
+    showcaseLoading = fetchJSON("data/showcase.json").then((d) => d.items || []).catch(() => []).then((items) => {
+      let list = items.filter((i) => i.b || i.p).map((i) => ({ t: i.t, y: i.y, b: i.b, p: i.p }));
+      if (list.length < 8 && catalog) {
+        // No showcase file (e.g. demo data): use posters of the most-voted titles instead.
+        const top = catalog.titles.filter((t) => t.poster).sort((a, b) => b.votes - a.votes).slice(0, 300);
+        list = list.concat(top.map((t) => ({ t: t.title, y: t.year, b: null, p: t.poster })));
+      }
+      showcase = shuffle(list).slice(0, 40);
+      if (showcase.length) new Image().src = slideSrc(showcase[0]).src;   // warm up the first one
+      return showcase;
+    });
+    return showcaseLoading;
+  }
+  function slideSrc(it) {
+    const portrait = innerHeight > innerWidth;
+    if (portrait && it.p) return { src: `${POSTER}w780${it.p}`, fit: false };
+    if (it.b) return { src: `${POSTER}${innerWidth > 1400 ? "original" : "w1280"}${it.b}`, fit: false };
+    return { src: `${POSTER}w780${it.p}`, fit: true };   // a poster on a wide screen: shown whole over a blurred copy
+  }
+  function nextSlide() {
+    clearTimeout(slideTimer);
+    if (!gateOpen() || !showcase.length) return;
+    const it = showcase[slideIdx++ % showcase.length];
+    const { src, fit } = slideSrc(it);
+    const img = new Image();
+    img.onload = () => {
+      if (!gateOpen()) return;
+      slideFront ^= 1;
+      const slides = $$(".gate-slide");
+      const el = slides[slideFront];
+      el.style.setProperty("--img", `url("${src}")`);
+      el.classList.toggle("fit", fit);
+      el.classList.remove("on"); void el.offsetWidth;   // restart the slow zoom
+      el.classList.add("on");
+      slides[slideFront ^ 1].classList.remove("on");
+      $("#gateCredit").textContent = it.t ? `${it.t}${it.y ? ` (${it.y})` : ""}` : "";
+      slideTimer = setTimeout(nextSlide, 6500);
+    };
+    img.onerror = () => { slideTimer = setTimeout(nextSlide, 200); };
+    img.src = src;
+  }
+  function renderGate() {
+    $("#gate").classList.toggle("manage", gateManage);
+    $("#gateTitle").textContent = gateManage ? "Manage profiles" : "Who's watching?";
+    $("#gateManage").textContent = gateManage ? "Done" : "Manage profiles";
+    $("#gateManage").classList.toggle("done", gateManage);
+    $("#gateGrid").innerHTML = profiles.list.map((p) => `
+      <button class="gtile" data-gate="${esc(p.id)}" aria-label="${gateManage ? "Edit" : "Choose"} ${esc(p.name)}">
+        <span class="gav" style="--av:${COLORS[p.color % COLORS.length]}">${esc(p.emoji)}<i class="gedit" aria-hidden="true">✎</i></span>
+        <span class="gname">${esc(p.name)}</span></button>`).join("") +
+      (profiles.list.length < 8 ? `<button class="gtile gadd" data-gate="new" aria-label="Add profile">
+        <span class="gav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg></span>
+        <span class="gname">Add profile</span></button>` : "");
+  }
+  function showGate() {
+    gateManage = false;
+    renderGate();
+    $("#gate").hidden = false;
+    document.body.classList.add("gating");
+    requestAnimationFrame(() => requestAnimationFrame(() => $("#gate").classList.add("in")));
+    loadShowcase().then(() => { if (gateOpen() && !slideTimer) nextSlide(); });
+    setTimeout(() => $(".gtile")?.focus({ preventScroll: true }), 60);
+  }
+  function hideGate() {
+    const g = $("#gate");
+    g.classList.remove("in");
+    clearTimeout(slideTimer); slideTimer = null;
+    document.body.classList.remove("gating");
+    setTimeout(() => { if (!g.classList.contains("in")) { g.hidden = true; $$(".gate-slide").forEach((s) => s.classList.remove("on")); } }, 400);
+  }
+  function editFromGate(id) {
+    editing = id; renderProfiles(); openSheet("sheetProfiles");
+    if (id === "new") $("#pName").focus();
+  }
+  $("#gateGrid").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-gate]"); if (!b) return;
+    const id = b.dataset.gate;
+    if (id === "new" || gateManage) return editFromGate(id);
+    if (id !== profiles.active) switchProfile(id, true);
+    hideGate();
+    toast(`Hi ${activeProfile().name}!`);
   });
+  $("#gateManage").onclick = () => { gateManage = !gateManage; renderGate(); };
+  addEventListener("resize", () => { if (gateOpen() && slideTimer) nextSlide(); });
 
   // ------------------------------------------------------------------ wiring
   let qTimer;
@@ -1258,8 +1351,24 @@
     if (e.key === PROFILES_KEY) { profiles = loadJSON(PROFILES_KEY, profiles); updateAvatar(); }
   });
 
+  // ------------------------------------------------------------------ updates
+  // Each deploy stamps a new build number into sw.js, so the browser sees a new worker. When it takes over,
+  // reload once so the new app.js/styles.css are used. Desktops often keep a tab open for days, so check regularly.
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
-    navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e));
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController || reloading) return;
+      reloading = true;
+      const busy = stack.length || document.activeElement?.matches("input, select, textarea");
+      if (busy) toast("New version installed, reloading…");
+      setTimeout(() => location.reload(), busy ? 1500 : 0);
+    });
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
+      const check = () => reg.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(); });
+      setInterval(check, 30 * 60 * 1000);
+    }).catch((e) => console.warn("SW", e));
   }
 
   updateCounts();
@@ -1269,7 +1378,7 @@
     splashReady(`${c.titles.length.toLocaleString()} titles ready`);
   }).catch((e) => {
     console.error(e);
-    hideSplash();
+    hideSplash(); showGate();
     $("#resultCount").textContent = "No catalog";
     const b = $("#banner");
     b.innerHTML = "No catalog found in <code>data/</code>. <button id='bLoad'>Load a titles.json file</button>.";

@@ -546,6 +546,30 @@ def build_upcoming(tmdb: Tmdb, out: Path, days: int = 365) -> None:
     log(f"Wrote {out / 'upcoming.json'}: {len(items):,} upcoming movies")
 
 
+def build_showcase(tmdb: Tmdb, out: Path) -> None:
+    """Popular titles with backdrop art for the profile screen -> <out>/showcase.json (about 10 calls)."""
+    sources = [("/trending/all/week", 3), ("/movie/popular", 2), ("/tv/popular", 1),
+               ("/movie/top_rated", 1), ("/tv/top_rated", 1)]
+    seen, items = set(), []
+    for path, pages in sources:
+        default_kind = "tv" if path.startswith("/tv/") else "movie"
+        for page in range(1, pages + 1):
+            for m in (tmdb.get(path, page=page) or {}).get("results", []):
+                kind = m.get("media_type") or default_kind
+                if kind not in ("movie", "tv") or m.get("adult") or not m.get("backdrop_path") or not m.get("poster_path"):
+                    continue
+                if (kind, m["id"]) in seen:
+                    continue
+                seen.add((kind, m["id"]))
+                date = m.get("release_date") or m.get("first_air_date") or ""
+                items.append({"k": f"{kind[0]}{m['id']}", "t": m.get("title") or m.get("name"),
+                              "y": int(date[:4]) if date[:4].isdigit() else None,
+                              "b": m["backdrop_path"], "p": m["poster_path"]})
+    write_json(out / "showcase.json", {"v": 1, "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                       "items": items})
+    log(f"Wrote {out / 'showcase.json'}: {len(items)} titles with cover art")
+
+
 # --------------------------------------------------------------------------- main
 
 def main(argv=None) -> None:
@@ -587,6 +611,11 @@ def main(argv=None) -> None:
             raise
         except Exception as e:  # never lose the main catalog because of this
             log(f"WARNING: upcoming movies failed: {e}")
+    if tmdb:
+        try:
+            build_showcase(tmdb, args.out)
+        except Exception as e:
+            log(f"WARNING: showcase art failed: {e}")
 
 
 if __name__ == "__main__":

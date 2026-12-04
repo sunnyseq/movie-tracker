@@ -139,6 +139,23 @@ class EtlTest(unittest.TestCase):
         self.assertEqual((it["imdb"], it["country"], it["cert"], it["genres"], it["orig"]),
                          ("tt1234567", "IN", "IN:UA", ["Action"], None))
 
+    def test_showcase(self):
+        def get(self, path, **params):
+            if path == "/trending/all/week" and params["page"] == 1:
+                return {"results": [
+                    {"id": 1, "media_type": "movie", "title": "A", "release_date": "2026-01-02", "backdrop_path": "/b1", "poster_path": "/p1"},
+                    {"id": 2, "media_type": "tv", "name": "B", "first_air_date": "2025-05-01", "backdrop_path": "/b2", "poster_path": "/p2"},
+                    {"id": 3, "media_type": "person", "name": "C", "backdrop_path": "/b3", "poster_path": "/p3"},
+                    {"id": 4, "media_type": "movie", "title": "No art", "backdrop_path": None, "poster_path": "/p4"}]}
+            if path == "/movie/popular":
+                return {"results": [{"id": 1, "title": "A", "backdrop_path": "/b1", "poster_path": "/p1"}]}
+            return {"results": []}
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bc.Tmdb, "get", get):
+            bc.build_showcase(bc.Tmdb("x", 1000), Path(tmp))
+            items = json.loads((Path(tmp) / "showcase.json").read_text())["items"]
+        self.assertEqual([(i["k"], i["t"], i["y"]) for i in items], [("m1", "A", 2026), ("t2", "B", 2025)])
+
     def test_cert_fallback(self):
         self.assertEqual(bc.pick_tv_cert({"results": [{"iso_3166_1": "KR", "rating": "15"}]}, "KR"), ("15", "KR"))
         self.assertEqual(bc.pick_movie_cert({"results": []}, "FR"), (None, None))

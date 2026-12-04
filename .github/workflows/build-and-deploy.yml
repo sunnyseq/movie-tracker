@@ -60,6 +60,12 @@ jobs:
           path: .cache/tmdb_cache.sqlite
           key: tmdb-cache-${{ github.run_id }}
 
+      - name: Stamp the build (cache busting, so browsers pick up the new version)
+        run: |
+          BUILD="${{ github.run_number }}.$(date -u +%m%d%H%M)"
+          sed -i "s/__BUILD__/$BUILD/g" web/index.html web/sw.js
+          grep -c "$BUILD" web/index.html web/sw.js
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
