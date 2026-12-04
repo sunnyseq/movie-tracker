@@ -1,12 +1,12 @@
 /* Service worker: offline app shell, network-first catalog, cached posters. */
-const VERSION = "v4";
+const VERSION = "v5-__BUILD__";   // __BUILD__ is replaced by the deploy workflow, so every deploy updates the worker
 const SHELL = `shell-${VERSION}`;
 const DATA = "data";
 const POSTERS = "posters";
 const SHELL_FILES = ["./", "index.html", "styles.css", "app.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(SHELL_FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(
@@ -16,7 +16,8 @@ self.addEventListener("activate", (e) => {
 async function networkFirst(req, cacheName) {
   const cache = await caches.open(cacheName);
   try {
-    const res = await fetch(req);
+    // no-cache: always revalidate with the server instead of trusting the browser's HTTP cache
+    const res = await fetch(req, { cache: "no-cache" });
     if (res.ok) cache.put(req, res.clone());
     return res;
   } catch (err) {
@@ -37,6 +38,8 @@ async function cacheFirst(req, cacheName, maxEntries) {
   }
   return res;
 }
+
+self.addEventListener("message", (e) => { if (e.data === "skipWaiting") self.skipWaiting(); });
 
 self.addEventListener("fetch", (e) => {
   const req = e.request;

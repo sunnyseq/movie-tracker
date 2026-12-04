@@ -108,9 +108,11 @@ The bottom bar has four sections:
   this year, your average). Filter Rated or Not rated, and sort by watched date, your rating, IMDb rating,
   year or title.
 
-**Profiles**: tap the round avatar at the top to switch, add or edit profiles (name, avatar, colour and
-where-to-watch country). Each profile has its own ratings, watched list, series progress and watchlist. With more
-than one profile, the splash screen asks **"Who's watching?"** at start. Profiles are stored on the device.
+**Start-up and profiles**: the splash screen stays until you tap **Tap to continue**. Then a full-screen
+**"Who's watching?"** screen (like Netflix) shows your profiles over cover art of popular titles that changes every few
+seconds. Tap a profile to start, **＋ Add profile** to create one, or **Manage profiles** to edit or delete one (name,
+avatar, colour and where-to-watch country). The round avatar at the top brings this screen back. Each profile has its
+own ratings, watched list, series progress and watchlist. Profiles are stored on the device.
 
 **Where to watch**: each title shows the services that **stream**, **rent** or **sell** it in your profile's country,
 plus its original spoken **languages**. Per-service dubs and subtitles are not published by any free data source.
@@ -145,6 +147,9 @@ In Browse:
   erases ratings), and loading a `titles.json` file by hand.
 - Filters and sort are remembered. The app works offline after the first visit, and posters you
   have already seen are cached.
+- **Updates**: every deploy gets a new build number, and an open app reloads itself once the new version is
+  installed (it checks when you switch back to the tab and every 30 minutes). If a desktop browser still shows an old
+  version from before this was added, press **Ctrl+Shift+R** (Mac: **Cmd+Shift+R**) once.
 
 ## How the catalog is built
 - IMDb `title.basics` + `title.ratings`: keeps `movie`, `tvSeries`, `tvMiniSeries`, non-adult, `numVotes ≥ MIN_VOTES`.
@@ -159,6 +164,7 @@ In Browse:
   origin country (India, US, Korea, UK, Japan, China, France, Spain, …), plus one detail call each for the
   IMDb id, home country and age rating. Written to `upcoming.json` (about 1,000 movies) on every run.
   `--upcoming-days 0` skips it.
+- **Cover art** for the profile screen: TMDB trending and popular movies/series (about 10 calls) → `showcase.json`.
 - Output: `titles.json` (array-of-arrays + lookup tables, about 8 MB raw / about 3 MB gzipped for about
   90k titles) and 64 `details/NN.json` shards with overviews, loaded only when you open a title.
 

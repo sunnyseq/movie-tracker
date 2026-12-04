@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=__BUILD__">
 </head>
 <body>
   <div id="splash" class="splash" role="status">
@@ -22,8 +22,21 @@
       <h1>Movie &amp; TV Tracker</h1>
       <p class="splash-tag">Films and series from every corner of the world</p>
       <div class="splash-load" id="splashLoad"><span class="spinner"></span><span id="splashMsg">Loading catalog…</span></div>
-      <div class="splash-who" id="splashWho" hidden></div>
+      <button class="splash-go" id="splashGo" hidden>Tap to continue <span aria-hidden="true">→</span></button>
+      <p class="splash-count" id="splashCount"></p>
     </div>
+  </div>
+
+  <!-- Who's watching? Full-screen profile picker over cycling cover art -->
+  <div id="gate" class="gate" hidden>
+    <div class="gate-bg" aria-hidden="true"><div class="gate-slide"></div><div class="gate-slide"></div></div>
+    <div class="gate-shade" aria-hidden="true"></div>
+    <div class="gate-inner">
+      <h1 id="gateTitle">Who's watching?</h1>
+      <div class="gate-grid" id="gateGrid"></div>
+      <button class="gate-manage" id="gateManage">Manage profiles</button>
+    </div>
+    <div class="gate-credit" id="gateCredit" aria-hidden="true"></div>
   </div>
 
   <header class="topbar">
@@ -113,6 +126,7 @@
   <input type="file" id="fileCatalog" accept="application/json,.json" hidden>
   <div id="toast" class="toast" hidden></div>
 
-  <script src="app.js"></script>
+  <script>window.BUILD = "__BUILD__";</script>
+  <script src="app.js?v=__BUILD__"></script>
 </body>
 </html>
