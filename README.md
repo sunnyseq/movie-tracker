@@ -107,6 +107,16 @@ The bottom bar has four sections:
   this year, your average). Filter Rated or Not rated, and sort by watched date, your rating, IMDb rating,
   year or title.
 
+**Views and pages** (all sections):
+- Switch between **List** (cards with details), **Grid** (posters) and **Compact** (dense rows; a sortable-looking
+  table on desktop) with the three icons next to the sort menu. The choice is remembered.
+- Results come in **pages** (40 cards, 60 posters or 100 rows). Use Prev/Next, the page numbers, or type a page number.
+  When sorted by **Title**, an **A–Z bar** jumps straight to a letter.
+
+**Phone, tablet and desktop**: on phones the sections are at the bottom and filters slide up. On tablets, details open
+in a centred window. On desktops (≥ 1100 px wide) the sections move to a left rail and the **filters stay open in a
+sidebar**, applying as you click. Keyboard: `/` focuses search, `Esc` closes a window.
+
 In Browse:
 - **Search** by title (accents ignored; the original-language title matches too).
 - **Quick chips**: Movies / Series / Not watched / Watched / Rated by me.
