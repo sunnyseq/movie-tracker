@@ -1,0 +1,8 @@
+# ETL downloads + TMDB cache
+.cache/
+# Generated catalog (built by etl/build_catalog.py; deployed, not committed)
+web/data/titles.json
+web/data/details/
+__pycache__/
+*.pyc
+.env

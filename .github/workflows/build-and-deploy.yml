@@ -1,0 +1,71 @@
+name: Build catalog & deploy to GitHub Pages
+
+on:
+  schedule:
+    - cron: "17 4 * * *"   # daily, after IMDb's dataset refresh
+  push:
+    branches: [main]
+    paths: ["web/**", "etl/**", ".github/workflows/**"]
+  workflow_dispatch:
+    inputs:
+      min_votes:
+        description: "Minimum IMDb votes (blank = repo variable MIN_VOTES or 1000)"
+        required: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340   # first run enriches ~90k titles from TMDB (~1.5-2 h); later runs take minutes
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run ETL tests
+        run: python -m unittest discover -s etl/tests
+
+      - name: Restore TMDB cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/tmdb_cache.sqlite
+          key: tmdb-cache-${{ github.run_id }}
+          restore-keys: tmdb-cache-
+
+      - name: Build catalog
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          MIN_VOTES: ${{ inputs.min_votes || vars.MIN_VOTES || '1000' }}
+        run: python etl/build_catalog.py --out web/data --cache-dir .cache
+
+      - name: Save TMDB cache (even if the build was cut short)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/tmdb_cache.sqlite
+          key: tmdb-cache-${{ github.run_id }}
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

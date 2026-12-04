@@ -1,0 +1,18 @@
+# docker compose run --rm etl     -> builds web/data/titles.json (needs TMDB_API_KEY in .env)
+# docker compose up -d web        -> serves the app on http://localhost:8080
+services:
+  etl:
+    build: .
+    env_file: .env
+    volumes:
+      - ./web/data:/app/web/data
+      - ./.cache:/app/.cache
+    profiles: ["etl"]
+
+  web:
+    image: nginx:alpine
+    ports: ["8080:80"]
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    restart: unless-stopped
