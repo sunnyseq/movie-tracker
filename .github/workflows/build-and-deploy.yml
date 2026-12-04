@@ -26,7 +26,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 340   # first run enriches ~90k titles from TMDB (~1.5-2 h); later runs take minutes
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout can't fetch SHA-256 repositories (this repo is one), so clone directly.
+      - name: Check out
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
+          git log -1 --oneline
 
       - uses: actions/setup-python@v5
         with:
