@@ -32,6 +32,10 @@ my own rating, and a "watched" flag. Personal, non-commercial use only. Used mai
 - Sort by IMDb rating, votes, year, my rating, title
 - Tap a title: details, set my rating (1–10), toggle watched
 - Mobile-first UI: cards, slide-up filter panel, installable (PWA)
+- Paged results (no infinite scroll): 40/60/100 per page by view; A–Z jump bar when sorted by title.
+- View modes: list / grid (posters) / compact (table on desktop), remembered in localStorage.
+- Responsive: phone = bottom tabs + slide-up sheets; ≥760px = centred dialogs; ≥1100px = left nav rail + docked
+  filter sidebar with live filtering.
 - Bottom tabs: Browse | Upcoming (movies releasing in the next 12 months, TMDB discover → `upcoming.json`)
   | Watchlist | Watched (list with my rating + watched date, totals).
 - Watchlist flag per title (also for upcoming movies, keyed `tm<tmdbId>` until an IMDb id exists); marking watched

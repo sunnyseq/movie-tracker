@@ -33,6 +33,11 @@
     <div class="quick" id="quick"></div>
     <div class="statusrow">
       <span id="resultCount">Loading…</span>
+      <div class="modes" id="modes" role="group" aria-label="View">
+        <button data-mode="list" aria-label="List view" title="List"><svg viewBox="0 0 24 24"><path d="M3 4h6v6H3zm8 1h10v2H11zm0 3h7v1h-7zM3 14h6v6H3zm8 1h10v2H11zm0 3h7v1h-7z"/></svg></button>
+        <button data-mode="grid" aria-label="Grid view" title="Grid"><svg viewBox="0 0 24 24"><path d="M3 3h5v7H3zm6.5 0h5v7h-5zM16 3h5v7h-5zM3 14h5v7H3zm6.5 0h5v7h-5zM16 14h5v7h-5z"/></svg></button>
+        <button data-mode="compact" aria-label="Compact view" title="Compact"><svg viewBox="0 0 24 24"><path d="M3 4h18v2H3zm0 5h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg></button>
+      </div>
       <label class="sort">
         <select id="sort" aria-label="Sort by"></select>
         <button id="sortDir" class="dirbtn" aria-label="Sort direction">↓</button>
@@ -43,8 +48,9 @@
   <div id="banner" class="banner" hidden></div>
 
   <main>
+    <div id="azbar" class="azbar" hidden></div>
     <ul id="list" class="list"></ul>
-    <div id="sentinel" class="sentinel"></div>
+    <nav id="pager" class="pager" aria-label="Pages"></nav>
     <div id="empty" class="empty" hidden></div>
   </main>
 

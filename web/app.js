@@ -9,7 +9,8 @@
   const USER_KEY = "mt.user.v1";
   const FILTER_KEY = "mt.filters.v1";
   const VIEW_KEY = "mt.views.v1";
-  const PAGE = 50;
+  const PREFS_KEY = "mt.prefs.v1";
+  const PAGE_SIZE = { list: 40, grid: 60, compact: 100 };
   const POSTER = "https://image.tmdb.org/t/p/";
   const TYPE_LABEL = { movie: "Movie", tvSeries: "Series", tvMiniSeries: "Mini-series" };
   const DAY = 86400000;
@@ -55,8 +56,11 @@
   let views = DEFAULT_VIEWS();
   { const saved = loadJSON(VIEW_KEY, {}); for (const k of Object.keys(views)) if (saved[k] != null) views[k] = typeof views[k] === "object" ? Object.assign(views[k], saved[k]) : saved[k]; }
   let results = [];
-  let shown = 0;
-  let lastMonth = null;
+  const prefs = Object.assign({ mode: "list" }, loadJSON(PREFS_KEY, {}));
+  const pageOf = { browse: 1, upcoming: 1, watchlist: 1, watched: 1 };
+  const lastSig = {};
+  const wideMQ = matchMedia("(min-width: 1100px)");
+  const pageSize = () => PAGE_SIZE[prefs.mode] || 40;
   let openId = null;
   const shardCache = new Map();
 
@@ -221,15 +225,15 @@
 
   function setView(name, initial) {
     if (!VIEWS[name]) name = "browse";
-    if (!initial && name === views.current) { window.scrollTo({ top: 0 }); return; }
+    if (!initial && name === views.current) { window.scrollTo({ top: 0, behavior: "smooth" }); return; }
     views.current = name;
     $$("#tabs [data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === name));
     $("#q").placeholder = VIEWS[name].placeholder;
     $("#q").value = state().q || "";
     $("#btnFilters").hidden = name !== "browse";
     $("#sort").innerHTML = VIEWS[name].sorts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+    layout();
     render();
-    window.scrollTo({ top: 0 });
   }
 
   function chipsHTML() {
@@ -328,28 +332,99 @@
     return list;
   }
 
-  function render() {
+  // opts.keepScroll: re-render in place (e.g. after editing a title) without jumping to the top.
+  function render(opts = {}) {
     if (!catalog) return;
     const v = views.current, S = state();
     results = compute();
-    shown = 0; lastMonth = null;
+    // Any change of search / filters / sort / chips starts again at page 1.
+    const sig = v + JSON.stringify(S);
+    if (lastSig[v] !== sig) { lastSig[v] = sig; pageOf[v] = 1; }
+    const pages = Math.max(1, Math.ceil(results.length / pageSize()));
+    pageOf[v] = Math.min(Math.max(1, pageOf[v]), pages);
+
     $("#quick").innerHTML = chipsHTML();
     if (v === "browse") syncQuick();
-    const list = $("#list");
-    list.innerHTML = v === "watched" && results.length ? summaryHTML() : "";
-    renderMore();
+    renderPage(opts);
 
     const empty = $("#empty");
     empty.hidden = results.length > 0;
     empty.innerHTML = emptyText();
-    const noun = v === "upcoming" ? "movie" : "title";
-    $("#resultCount").textContent = `${results.length.toLocaleString()} ${noun}${results.length === 1 ? "" : "s"}` +
-      (v === "upcoming" && upcoming?.to ? ` · until ${fmtDate(upcoming.to, { month: "short", year: "numeric" })}` : "");
     const n = activeFilterCount();
     $("#filterCount").hidden = !n || v !== "browse"; $("#filterCount").textContent = n;
     $("#sort").value = S.sort;
     $("#sortDir").textContent = S.dir === "asc" ? "↑" : "↓";
+    $$("#modes [data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === prefs.mode));
     saveState();
+  }
+
+  function renderPage(opts = {}) {
+    const v = views.current, size = pageSize(), page = pageOf[v];
+    const pages = Math.max(1, Math.ceil(results.length / size));
+    const start = (page - 1) * size, slice = results.slice(start, start + size);
+    const months = v === "upcoming" && views.upcoming.sort === "date";
+    let html = v === "watched" && results.length && page === 1 ? summaryHTML() : "";
+    if (prefs.mode === "compact" && slice.length) html += rowHeadHTML();
+    let lastMonth = null;
+    for (const t of slice) {
+      if (months) {
+        const m = String(t.date).slice(0, 7);
+        if (m !== lastMonth) { lastMonth = m; html += `<li class="month">${fmtDate(m + "-01", { month: "long", year: "numeric" })}</li>`; }
+      }
+      html += itemHTML(t);
+    }
+    const list = $("#list");
+    list.className = "list mode-" + prefs.mode;
+    list.innerHTML = html;
+
+    const noun = v === "upcoming" ? "movie" : "title";
+    $("#resultCount").textContent = results.length
+      ? (results.length > size ? `${(start + 1).toLocaleString()}–${(start + slice.length).toLocaleString()} of ${results.length.toLocaleString()}`
+        : `${results.length.toLocaleString()} ${noun}${results.length === 1 ? "" : "s"}`) +
+        (v === "upcoming" && upcoming?.to ? ` · until ${fmtDate(upcoming.to, { month: "short", year: "numeric" })}` : "")
+      : `0 ${noun}s`;
+    $("#pager").innerHTML = pagerHTML(page, pages);
+    $("#azbar").innerHTML = azHTML();
+    $("#azbar").hidden = !$("#azbar").innerHTML;
+    if (!opts.keepScroll) window.scrollTo({ top: 0 });
+  }
+
+  function pagerHTML(page, pages) {
+    if (pages <= 1) return "";
+    const nums = new Set([1, pages, page - 1, page, page + 1]);
+    if (page <= 3) [2, 3, 4].forEach((n) => nums.add(n));
+    if (page >= pages - 2) [pages - 1, pages - 2, pages - 3].forEach((n) => nums.add(n));
+    const list = [...nums].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+    let html = `<button data-page="${page - 1}" ${page === 1 ? "disabled" : ""} aria-label="Previous page">‹ Prev</button><span class="nums">`;
+    let prev = 0;
+    for (const n of list) {
+      if (n - prev > 1) html += `<span class="gap">…</span>`;
+      html += `<button data-page="${n}" class="${n === page ? "on" : ""}">${n.toLocaleString()}</button>`;
+      prev = n;
+    }
+    html += `</span><button data-page="${page + 1}" ${page === pages ? "disabled" : ""} aria-label="Next page">Next ›</button>`;
+    if (pages > 7) html += `<label class="jump">Page <input type="number" inputmode="numeric" min="1" max="${pages}" value="${page}" id="pageJump"> of ${pages.toLocaleString()}</label>`;
+    return html;
+  }
+
+  // A–Z jump bar, shown when the list is sorted by title.
+  const letterOf = (t) => { const c = fold(t.title).replace(/^(the|a|an) /, "").charAt(0).toUpperCase(); return /[A-Z]/.test(c) ? c : "#"; };
+  function azHTML() {
+    if (state().sort !== "title" || results.length <= pageSize()) return "";
+    const first = new Map();
+    results.forEach((t, i) => { const l = letterOf(t); if (!first.has(l)) first.set(l, i); });
+    const letters = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+    if (state().dir === "desc") letters.reverse();
+    return letters.map((l) => first.has(l) ? `<button data-az="${first.get(l)}">${l}</button>` : `<span>${l}</span>`).join("");
+  }
+
+  function goToPage(n, focusIndex) {
+    pageOf[views.current] = n;
+    renderPage();
+    if (focusIndex != null) {
+      const el = $(`#list [data-id="${CSS.escape(results[focusIndex].id)}"]`);
+      if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200); }
+    }
   }
 
   function emptyText() {
@@ -429,26 +504,54 @@
       </div></li>`;
   }
 
-  function renderMore() {
-    if (shown >= results.length) return;
-    const next = results.slice(shown, shown + PAGE);
-    let html = "";
-    const months = views.current === "upcoming" && views.upcoming.sort === "date";
-    for (const t of next) {
-      if (months) {
-        const m = String(t.date).slice(0, 7);
-        if (m !== lastMonth) { lastMonth = m; html += `<li class="month">${fmtDate(m + "-01", { month: "long", year: "numeric" })}</li>`; }
-      }
-      html += cardHTML(t);
-    }
-    $("#list").insertAdjacentHTML("beforeend", html);
-    shown += next.length;
+  function itemHTML(t) {
+    return prefs.mode === "grid" ? tileHTML(t) : prefs.mode === "compact" ? rowHTML(t) : cardHTML(t);
+  }
+
+  function myBadges(t, short) {
+    const u = user[t.id] || {};
+    return [
+      u.r ? `<span class="mine">${short ? "" : "Me "}${u.r}</span>` : "",
+      u.w ? `<span class="seen" title="Watched">✓</span>` : "",
+      u.l ? `<span class="listed" title="On watchlist">🔖</span>` : "",
+    ].join("");
+  }
+
+  function tileHTML(t) {
+    const score = t.upcoming ? `<span class="tscore soon">${countdown(t)}</span>`
+      : t.rating != null ? `<span class="tscore">★ ${t.rating.toFixed(1)}</span>` : "";
+    const sub = [t.upcoming ? fmtDate(t.date, { day: "numeric", month: "short" }) : yearText(t), isSeries(t) ? "Series" : ""].filter(Boolean).join(" · ");
+    return `<li class="tile" data-id="${esc(t.id)}">
+      <div class="tposter">${posterHTML(t, "w342")}${score}<div class="tbadges">${myBadges(t, true)}</div></div>
+      <div class="ttitle">${esc(t.title)}</div>
+      <div class="tmeta">${esc(sub)}${t.country ? ` · ${flag(t.country)}` : ""}</div></li>`;
+  }
+
+  function rowHeadHTML() {
+    const up = views.current === "upcoming";
+    return `<li class="rowhead"><span>Title</span><span class="r-c">${up ? "Release" : "Year"}</span><span class="r-c">Type</span>
+      <span class="r-c">Region</span><span class="r-c">Age</span><span>${up ? "When" : "IMDb"}</span><span class="r-c">${up ? "" : "Votes"}</span><span>Mine</span></li>`;
+  }
+
+  function rowHTML(t) {
+    const sub = [yearText(t), TYPE_LABEL[t.type], t.country ? `${flag(t.country)} ${t.region}` : ""].filter(Boolean).join(" · ");
+    const score = t.upcoming ? `<span class="soon">${countdown(t).replace("In ", "")}</span>`
+      : t.rating != null ? `<b class="imdb">★ ${t.rating.toFixed(1)}</b>` : `<span class="stub">—</span>`;
+    return `<li class="row" data-id="${esc(t.id)}">
+      <div class="r-main"><span class="r-title">${esc(t.title)}</span><span class="r-sub">${esc(sub)}</span></div>
+      <span class="r-c">${esc(t.upcoming ? fmtDate(t.date) : yearText(t))}</span>
+      <span class="r-c">${TYPE_LABEL[t.type] || ""}</span>
+      <span class="r-c r-region">${t.country ? `${flag(t.country)} ${esc(t.region)}` : "—"}</span>
+      <span class="r-c">${esc(certText(t)) || "—"}</span>
+      <span class="r-score">${score}</span>
+      <span class="r-c r-votes">${t.votes ? fmtVotes(t.votes) : ""}</span>
+      <span class="r-me">${myBadges(t, true)}</span></li>`;
   }
 
   function refreshCard(id) {
-    const li = $(`.card[data-id="${CSS.escape(id)}"]`);
+    const li = $(`#list [data-id="${CSS.escape(id)}"]`);
     const t = lookup(id);
-    if (li && t) li.outerHTML = cardHTML(t);
+    if (li && t) li.outerHTML = itemHTML(t);
   }
 
   function updateCounts() {
@@ -462,7 +565,7 @@
   function openSheet(id) {
     const el = $("#" + id);
     if (!el.hidden) return;
-    $$(".sheet").forEach((s) => { if (s.id !== id && !s.hidden) closeSheet(s.id, true); });
+    $$(".sheet").forEach((s) => { if (s.id !== id && !s.hidden && !(s.id === "sheetFilters" && docked())) closeSheet(s.id, true); });
     el.hidden = false; $("#scrim").hidden = false;
     document.body.style.overflow = "hidden";
     stack.push(id);
@@ -477,15 +580,15 @@
     if (id === "sheetDetail") {
       openId = null;
       // Lists that depend on user data are refreshed once the sheet closes (so cards don't jump while editing).
-      if (views.current === "watchlist" || views.current === "watched") { const y = window.scrollY; render(); renderUntil(y); }
+      if (views.current === "watchlist" || views.current === "watched") render({ keepScroll: true });
     }
-    if (id === "sheetFilters") render();
+    if (id === "sheetFilters" && !docked()) render();
     if (!fromNav && history.state?.sheet === id) history.back();
   }
-  function renderUntil(y) {
-    while (shown < results.length && document.body.scrollHeight < y + innerHeight) renderMore();
-    window.scrollTo({ top: y });
-  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { const top = stack[stack.length - 1]; if (top) closeSheet(top); }
+    else if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("#q").focus(); }
+  });
   window.addEventListener("popstate", () => { const top = stack[stack.length - 1]; if (top) closeSheet(top, true); });
   $("#scrim").onclick = () => { const top = stack[stack.length - 1]; if (top) closeSheet(top); };
   document.addEventListener("click", (e) => {
@@ -561,7 +664,7 @@
       $$("[data-x]", box).forEach((x) => (x.hidden = !expand && !x.classList.contains("on")));
       b.textContent = expand ? "Show less" : "Show all";
     }
-    updateShowButton();
+    if (!b.dataset.more) filtersChanged();
   });
   $("#filtersBody").addEventListener("input", (e) => {
     const el = e.target;
@@ -575,8 +678,27 @@
       $$("#chips-" + el.dataset.search + " .chip").forEach((c) => (c.hidden = q ? !fold(c.dataset.v).includes(q) : !!c.dataset.x && !c.classList.contains("on")));
       return;
     }
-    updateShowButton();
+    filtersChanged();
   });
+  // Wide screens: the filter panel is a permanent sidebar in Browse, and changes apply immediately.
+  const docked = () => wideMQ.matches && views.current === "browse";
+  let liveTimer;
+  function filtersChanged() {
+    if (docked()) { clearTimeout(liveTimer); liveTimer = setTimeout(() => render(), 120); }
+    else updateShowButton();
+  }
+  function layout() {
+    document.body.classList.toggle("wide", wideMQ.matches);
+    const dock = docked() && !!catalog;
+    document.body.classList.toggle("docked", dock);
+    const panel = $("#sheetFilters");
+    if (dock) {
+      if (stack.includes("sheetFilters")) closeSheet("sheetFilters", true);
+      buildFilters(); panel.hidden = false;
+    } else if (!stack.includes("sheetFilters")) panel.hidden = true;
+  }
+  wideMQ.addEventListener("change", layout);
+
   function updateShowButton() {
     const words = searchWords(filters.q);
     let n = 0; for (const t of catalog.titles) if (hit(t, words) && matches(t)) n++;
@@ -585,9 +707,9 @@
   $("#btnReset").onclick = () => {
     const keep = { q: filters.q, sort: filters.sort, dir: filters.dir };
     filters = Object.assign(DEFAULT_FILTERS(), keep);
-    buildFilters(); updateShowButton();
+    buildFilters(); filtersChanged();
   };
-  $("#btnFilters").onclick = () => { buildFilters(); updateShowButton(); openSheet("sheetFilters"); };
+  $("#btnFilters").onclick = () => { if (docked()) return; buildFilters(); updateShowButton(); openSheet("sheetFilters"); };
 
   // quick chips
   const QUICK = {
@@ -609,7 +731,7 @@
       if (k === "watched" || k === "unwatched") filters.watched = "any";
       if (k === "rated") filters.mine = "any";
     } else QUICK[k]();
-    render(); window.scrollTo({ top: 0 });
+    render();
   });
   function syncQuick() {
     const ty = filters.types.slice().sort().join();
@@ -795,12 +917,26 @@
     const S = state();
     S.sort = e.target.value;
     S.dir = ["title", "date"].includes(S.sort) ? "asc" : "desc";
-    render(); window.scrollTo({ top: 0 });
+    render();
   };
   $("#sortDir").onclick = () => { const S = state(); S.dir = S.dir === "asc" ? "desc" : "asc"; render(); };
   $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
-  $("#list").addEventListener("click", (e) => { const c = e.target.closest(".card"); if (c) openDetail(c.dataset.id); });
-  new IntersectionObserver((es) => { if (es[0].isIntersecting) renderMore(); }, { rootMargin: "800px" }).observe($("#sentinel"));
+  $("#list").addEventListener("click", (e) => { const c = e.target.closest("[data-id]"); if (c) openDetail(c.dataset.id); });
+  $("#pager").addEventListener("click", (e) => { const b = e.target.closest("[data-page]"); if (b && !b.disabled) goToPage(Number(b.dataset.page)); });
+  $("#pager").addEventListener("change", (e) => { if (e.target.id === "pageJump") goToPage(Math.round(Number(e.target.value)) || 1); });
+  $("#azbar").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-az]"); if (!b) return;
+    const i = Number(b.dataset.az);
+    goToPage(Math.floor(i / pageSize()) + 1, i);
+  });
+  $("#modes").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-mode]"); if (!b || b.dataset.mode === prefs.mode) return;
+    // keep the first visible item on screen when the page size changes
+    const firstIndex = (pageOf[views.current] - 1) * pageSize();
+    prefs.mode = b.dataset.mode; localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    pageOf[views.current] = Math.floor(firstIndex / pageSize()) + 1;
+    render();
+  });
   window.addEventListener("storage", (e) => { if (e.key === USER_KEY) { user = loadJSON(USER_KEY, {}); updateCounts(); render(); } });
 
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
