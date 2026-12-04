@@ -143,3 +143,29 @@ main { padding: 8px 10px calc(24px + var(--safe-bottom)); }
 
 .toast { position: fixed; left: 50%; bottom: calc(24px + var(--safe-bottom)); transform: translateX(-50%); z-index: 50;
   background: #f0f2f6; color: #111; padding: 10px 16px; border-radius: 12px; font-size: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.4); max-width: 90vw; }
+
+/* ---------- bottom tabs ---------- */
+.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; display: flex;
+  background: rgba(22,24,30,.97); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  border-top: 1px solid var(--line); padding-bottom: var(--safe-bottom); }
+.tabs button { flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 8px 0 7px; color: var(--muted); font-size: 11.5px; }
+.tabs button.on { color: var(--accent); }
+.tabs svg { width: 22px; height: 22px; }
+.tabs i { position: absolute; top: 3px; left: 50%; margin-left: 8px; font-style: normal; font-size: 10px; font-weight: 700;
+  min-width: 16px; height: 16px; line-height: 16px; border-radius: 8px; padding: 0 4px; background: var(--surface2); color: var(--text); }
+.tabs i:empty { display: none; }
+main { padding-bottom: calc(80px + var(--safe-bottom)); }
+.toast { bottom: calc(76px + var(--safe-bottom)); }
+
+/* ---------- list extras ---------- */
+.month { list-style: none; grid-column: 1 / -1; padding: 10px 4px 2px; font-size: 13px; font-weight: 700;
+  color: var(--accent); text-transform: uppercase; letter-spacing: .05em; }
+.summary { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 4px; }
+.when { font-size: 12.5px; color: var(--text); }
+.soon { font-size: 12px; font-weight: 600; color: #ffb86b; background: rgba(255,184,107,.12); border-radius: 6px; padding: 1px 6px; }
+.listed { font-size: 12px; font-weight: 600; color: #e0a3ff; background: rgba(224,163,255,.12); border-radius: 6px; padding: 1px 6px; }
+.mine.big { font-size: 14px; padding: 2px 8px; }
+.listbtn { width: 100%; height: 46px; border-radius: 12px; background: var(--surface2); font-weight: 700; margin-top: 10px; }
+.listbtn.on { background: rgba(224,163,255,.2); color: #e9c2ff; }
+.stub { font-size: 12px; color: var(--muted); font-style: italic; }

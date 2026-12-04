@@ -96,6 +96,18 @@ Cloudflare Pages also works: point it at this repo with no build command and `we
 directory, but you then need to build `web/data` yourself (for example from the GitHub Action).
 
 ## Using the app
+The bottom bar has four sections:
+- **Browse**: the full catalog with search, filters and sorting (details below).
+- **Upcoming**: popular movies releasing in the next 12 months, from every major industry, grouped by month,
+  with a countdown. Filter by industry, or tap **On my watchlist**.
+- **Watchlist**: everything you bookmarked, including upcoming movies. Filter by Movies, Series, Upcoming
+  or Released, and sort by date added, IMDb rating, release date or title. Marking a title watched removes
+  it from the watchlist.
+- **Watched**: everything you've watched, with **your rating** and the watched date, plus totals (watched,
+  this year, your average). Filter Rated or Not rated, and sort by watched date, your rating, IMDb rating,
+  year or title.
+
+In Browse:
 - **Search** by title (accents ignored; the original-language title matches too).
 - **Quick chips**: Movies / Series / Not watched / Watched / Rated by me.
 - **Filters** (⚙ button): type, industry/country (India is split into Bollywood, Tollywood, Kollywood,
@@ -103,7 +115,7 @@ directory, but you then need to build `web/data` yourself (for example from the 
   home-country age rating, watched, my rating.
 - **Sort** by IMDb rating, votes, year, my rating, watched date or title. ↓/↑ flips the order.
 - **Tap a title** to see details and the overview, set your rating (tap the same number again to
-  clear it), mark it watched, change the watched date, or open it on IMDb or TMDB.
+  clear it), mark it watched, change the watched date, add it to your **watchlist**, or open it on IMDb or TMDB.
 - **⋮ menu**: stats, **export/import backup** (do this now and then, because clearing browser data
   erases ratings), and loading a `titles.json` file by hand.
 - Filters and sort are remembered. The app works offline after the first visit, and posters you
@@ -118,6 +130,10 @@ directory, but you then need to build `web/data` yourself (for example from the 
 - TMDB results are cached in `.cache/tmdb_cache.sqlite` by IMDb ID. Titles TMDB doesn't know are
   retried after 30 days, and known ones are refreshed after 120 days (at most 1,500 per run).
   The request rate is capped at 35/s and 429s are retried.
+- **Upcoming**: TMDB `/discover/movie` for the next 365 days, sorted by popularity, both globally and per
+  origin country (India, US, Korea, UK, Japan, China, France, Spain, …), plus one detail call each for the
+  IMDb id, home country and age rating. Written to `upcoming.json` (about 1,000 movies) on every run.
+  `--upcoming-days 0` skips it.
 - Output: `titles.json` (array-of-arrays + lookup tables, about 8 MB raw / about 3 MB gzipped for about
   90k titles) and 64 `details/NN.json` shards with overviews, loaded only when you open a title.
 

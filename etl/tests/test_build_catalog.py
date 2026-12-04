@@ -92,6 +92,38 @@ class EtlTest(unittest.TestCase):
                     mock.patch.dict("os.environ", {"TMDB_API_KEY": "x"}):
                 bc.main(["--out", str(tmp / "out"), "--cache-dir", str(tmp / "cache"), "--imdb-max-age-hours", "1e9"])
 
+    def test_upcoming(self):
+        from datetime import date, timedelta
+        soon = (date.today() + timedelta(days=30)).isoformat()
+        late = (date.today() + timedelta(days=500)).isoformat()
+
+        def get(self, path, **params):
+            if path == "/genre/movie/list":
+                return {"genres": [{"id": 28, "name": "Action"}]}
+            if path == "/discover/movie":
+                if params.get("page") != 1:
+                    return {"results": [], "total_pages": 1}
+                return {"total_pages": 1, "results": [
+                    {"id": 1, "title": "Big Film", "original_title": "Big Film", "release_date": soon,
+                     "poster_path": "/a.jpg", "genre_ids": [28], "original_language": "hi", "popularity": 50.0},
+                    {"id": 2, "title": "No Poster", "release_date": soon, "poster_path": None},
+                    {"id": 3, "title": "Too Late", "release_date": late, "poster_path": "/c.jpg"},
+                ]}
+            if path == "/movie/1":
+                return {"imdb_id": "tt1234567", "origin_country": ["IN"], "release_date": soon, "runtime": 150,
+                        "release_dates": {"results": [{"iso_3166_1": "IN", "release_dates": [{"certification": "UA", "type": 3}]}]}}
+            if path == "/movie/3":
+                return {"release_date": late}
+            return None
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(bc.Tmdb, "get", get):
+            bc.build_upcoming(bc.Tmdb("x", 1000), Path(tmp))
+            items = json.loads((Path(tmp) / "upcoming.json").read_text())["items"]
+        self.assertEqual(len(items), 1)
+        it = items[0]
+        self.assertEqual((it["imdb"], it["country"], it["cert"], it["genres"], it["orig"]),
+                         ("tt1234567", "IN", "IN:UA", ["Action"], None))
+
     def test_cert_fallback(self):
         self.assertEqual(bc.pick_tv_cert({"results": [{"iso_3166_1": "KR", "rating": "15"}]}, "KR"), ("15", "KR"))
         self.assertEqual(bc.pick_movie_cert({"results": []}, "FR"), (None, None))
