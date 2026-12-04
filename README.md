@@ -41,7 +41,8 @@ This repo is **public**, so GitHub Pages is free.
    The workflow only deploys from `main`.
 2. **Add the key as a secret**: Repo → **Settings → Secrets and variables → Actions → New repository secret**
    - Name: `TMDB_API_KEY`, Value: your key.
-   - Optional: under the **Variables** tab add `MIN_VOTES` (default `1000`; use `5000` for a smaller, faster catalog).
+   - Optional: under the **Variables** tab add `MIN_VOTES` (default `1000`; use `5000` for a smaller, faster catalog)
+     and `WATCH_COUNTRIES` (default `IN,US,GB`) for where-to-watch data.
 3. **Turn on Pages**: Repo → **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 4. **Run the first build**: Repo → **Actions → "Build catalog & deploy to GitHub Pages" → Run workflow**.
    - The **first run takes about 1.5–2 hours**, because it looks up about 90k titles on TMDB. Progress
@@ -106,6 +107,20 @@ The bottom bar has four sections:
 - **Watched**: everything you've watched, with **your rating** and the watched date, plus totals (watched,
   this year, your average). Filter Rated or Not rated, and sort by watched date, your rating, IMDb rating,
   year or title.
+
+**Profiles**: tap the round avatar at the top to switch, add or edit profiles (name, avatar, colour and
+where-to-watch country). Each profile has its own ratings, watched list, series progress and watchlist. With more
+than one profile, the splash screen asks **"Who's watching?"** at start. Profiles are stored on the device.
+
+**Where to watch**: each title shows the services that **stream**, **rent** or **sell** it in your profile's country,
+plus its original spoken **languages**. Per-service dubs and subtitles are not published by any free data source.
+In Browse, filter by **Streaming on** (e.g. Netflix, JioHotstar) and by **Original language**. Data comes from
+JustWatch via TMDB, refreshed about every 10 days. Countries are set with the `WATCH_COUNTRIES` repo variable
+(default `IN,US,GB`).
+
+**Series progress**: open a series and pick season + last episode (or use +1 / Season done / All done).
+A progress bar shows on its card, it appears under **Watched → Watching**, and finishing the last episode marks
+the series watched.
 
 **Views and pages** (all sections):
 - Switch between **List** (cards with details), **Grid** (posters) and **Compact** (dense rows; a sortable-looking

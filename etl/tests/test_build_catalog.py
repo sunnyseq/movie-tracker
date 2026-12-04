@@ -30,6 +30,12 @@ RATINGS = [
 MOVIE_DETAIL = {
     "id": 19404, "origin_country": ["IN"], "original_language": "hi", "poster_path": "/ddlj.jpg",
     "overview": "Raj and Simran...",
+    "spoken_languages": [{"iso_639_1": "hi"}, {"iso_639_1": "en"}],
+    "watch/providers": {"results": {
+        "IN": {"flatrate": [{"provider_id": 8, "provider_name": "Netflix", "logo_path": "/n.jpg", "display_priority": 1}],
+               "rent": [{"provider_id": 2, "provider_name": "Apple TV", "logo_path": "/a.jpg"}]},
+        "FR": {"flatrate": [{"provider_id": 99, "provider_name": "Other", "logo_path": "/o.jpg"}]},
+    }},
     "release_dates": {"results": [
         {"iso_3166_1": "US", "release_dates": [{"certification": "NR", "type": 3}]},
         {"iso_3166_1": "IN", "release_dates": [{"certification": "", "type": 1}, {"certification": "U", "type": 3}]},
@@ -38,6 +44,8 @@ MOVIE_DETAIL = {
 TV_DETAIL = {
     "id": 65494, "origin_country": ["GB"], "original_language": "en", "poster_path": "/crown.jpg",
     "overview": "The Queen...",
+    "seasons": [{"season_number": 0, "episode_count": 3}, {"season_number": 1, "episode_count": 10},
+                {"season_number": 2, "episode_count": 10}],
     "content_ratings": {"results": [{"iso_3166_1": "US", "rating": "TV-MA"}]},  # no GB rating -> US fallback
 }
 
@@ -85,7 +93,14 @@ class EtlTest(unittest.TestCase):
             self.assertEqual(crown[f["end"]], 2023)
 
             shard = json.loads((tmp / "out" / "details" / f"{112870 % cat['shards']:02d}.json").read_text())
-            self.assertEqual(shard["112870"], "Raj and Simran...")
+            self.assertEqual(shard["112870"], {"o": "Raj and Simran...", "k": "m19404", "sl": ["hi", "en"]})
+            crown_detail = json.loads((tmp / "out" / "details" / f"{4786824 % cat['shards']:02d}.json").read_text())["4786824"]
+            self.assertEqual((crown_detail["k"], crown_detail["ss"]), ("t65494", [10, 10]))  # specials skipped
+
+            self.assertEqual(cat["watch"], ["IN"])
+            watch = json.loads((tmp / "out" / "watch" / "IN.json").read_text())
+            self.assertEqual(watch["titles"], {"112870": [[8], [2], []]})
+            self.assertEqual(watch["providers"][0], [8, "Netflix", "/n.jpg", 1])
 
             # Second run: everything cached, so TMDB must not be called again.
             with mock.patch.object(bc.Tmdb, "get", side_effect=AssertionError("no calls")), \

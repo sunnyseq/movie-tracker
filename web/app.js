@@ -39,9 +39,23 @@
   let byId = new Map();
   let upcoming = null;      // { items: [...], from, to } or { missing: true }
   let upById = new Map();
-  let user = loadJSON(USER_KEY, {});
+  // Profiles: several people on one device, each with their own ratings / watched / watchlist / progress.
+  const PROFILES_KEY = "mt.profiles.v1";
+  const AVATARS = ["🎬", "🍿", "🦁", "🐼", "🦊", "🐯", "🌸", "⚡", "🚀", "🎧", "👑", "🌙"];
+  const COLORS = ["#f5c518", "#7aa7ff", "#3ecf8e", "#ff7a90", "#c08bff", "#ff9f43"];
+  let profiles = loadJSON(PROFILES_KEY, null);
+  if (!profiles || !Array.isArray(profiles.list) || !profiles.list.length) {
+    profiles = { active: "default", list: [{ id: "default", name: "Me", emoji: "🎬", color: 0, country: null }] };
+  }
+  if (!profiles.list.some((p) => p.id === profiles.active)) profiles.active = profiles.list[0].id;
+  // The first profile keeps the original storage key, so data saved before profiles existed is kept.
+  const userKey = (id) => (id === "default" ? USER_KEY : `${USER_KEY}.${id}`);
+  const activeProfile = () => profiles.list.find((p) => p.id === profiles.active) || profiles.list[0];
+  let user = loadJSON(userKey(profiles.active), {});
+  let watch = null;         // where-to-watch data for the active profile's country
+  const details = new Map(); // detail shard entries already loaded: id -> { o, sl, k, ss }
   const DEFAULT_FILTERS = () => ({
-    q: "", types: [], regions: [], genres: [], genreMode: "any", yearMin: null, yearMax: null,
+    q: "", types: [], regions: [], langs: [], services: [], genres: [], genreMode: "any", yearMin: null, yearMax: null,
     ratingMin: 0, votesMin: 0, runtimeMin: null, runtimeMax: null, certs: [],
     watched: "any", mine: "any", sort: "rating", dir: "desc",
   });
@@ -79,7 +93,8 @@
   function loadJSON(key, fallback) {
     try { const v = JSON.parse(localStorage.getItem(key)); return v && typeof v === "object" ? v : fallback; } catch { return fallback; }
   }
-  function saveUser() { localStorage.setItem(USER_KEY, JSON.stringify(user)); }
+  function saveUser() { localStorage.setItem(userKey(profiles.active), JSON.stringify(user)); }
+  function saveProfiles() { localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles)); }
   function saveState() { localStorage.setItem(FILTER_KEY, JSON.stringify(filters)); localStorage.setItem(VIEW_KEY, JSON.stringify(views)); }
   function toast(msg) {
     const t = $("#toast"); t.textContent = msg; t.hidden = false;
@@ -105,7 +120,8 @@
       return t;
     });
     return { meta: { generated: raw.generated, minVotes: raw.minVotes, sample: !!raw.sample }, titles,
-      genres: raw.genres || [], certs, overviews: raw.overviews || null, shards: raw.shards || 64 };
+      genres: raw.genres || [], certs, overviews: raw.overviews || null, shards: raw.shards || 64,
+      watchCountries: raw.watch || [] };
   }
 
   function decodeUpcoming(raw) {
@@ -184,15 +200,43 @@
     return { t: t.title, y: t.year, k: t.type, p: t.poster || null, c: t.country || null, g: t.lang || null, ...(t.date ? { dt: t.date } : {}) };
   }
 
-  async function overviewFor(t) {
-    if (t.upcoming && t.overview != null) return t.overview;
-    if (t.stub || !catalog || !byId.has(t.id)) return t.overview || "";
-    if (catalog.overviews) return catalog.overviews[t.num] || "";
+  // Per-title details kept out of titles.json: overview, spoken languages, TMDB id, season episode counts.
+  async function detailFor(t) {
+    if (t.upcoming || t.stub || !catalog || !byId.has(t.id)) return { o: t.overview || "" };
+    if (catalog.overviews) return { o: catalog.overviews[t.num] || "" };
     const shard = String(t.num % catalog.shards).padStart(2, "0");
     if (!shardCache.has(shard)) {
       shardCache.set(shard, fetch(`data/details/${shard}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({})));
     }
-    return (await shardCache.get(shard))[t.num] || "";
+    const v = (await shardCache.get(shard))[t.num];
+    return typeof v === "string" ? { o: v } : v || {};
+  }
+
+  function watchCountry() {
+    const list = catalog?.watchCountries || [];
+    const p = activeProfile();
+    if (p.country && list.includes(p.country)) return p.country;
+    // Guess from the time zone first (a phone in India often runs in US English), then the language region.
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    const TZ = { "Asia/Kolkata": "IN", "Asia/Calcutta": "IN", "Europe/London": "GB", "Europe/Dublin": "IE",
+      "Australia/": "AU", "Asia/Seoul": "KR", "Asia/Tokyo": "JP", "Europe/Paris": "FR", "Europe/Madrid": "ES",
+      "Europe/Berlin": "DE", "America/Toronto": "CA", "America/Vancouver": "CA", "America/": "US" };
+    const byTz = Object.entries(TZ).find(([k]) => tz === k || (k.endsWith("/") && tz.startsWith(k)))?.[1];
+    const loc = (navigator.language || "").split("-")[1]?.toUpperCase();
+    for (const c of [byTz, loc]) if (c && list.includes(c)) return c;
+    return list[0] || null;
+  }
+
+  async function loadWatch() {
+    const cc = watchCountry();
+    if (!cc) { watch = null; return; }
+    if (watch?.cc === cc) return;
+    try {
+      const raw = await fetchJSON(`data/watch/${cc}.json`);
+      watch = { cc, list: raw.providers || [], titles: raw.titles || {},
+        providers: new Map((raw.providers || []).map(([id, name, logo, count]) => [id, { id, name, logo, count }])) };
+    } catch { watch = { cc, list: [], titles: {}, providers: new Map(), missing: true }; }
+    if (catalog) { if (docked()) buildFilters(); render({ keepScroll: true }); }
   }
 
   const genresOf = (t) => t.genreNames || (t.genres || []).map((g) => catalog.genres[g]);
@@ -214,12 +258,12 @@
       chips: [["all", "All"], ["movie", "Movies"], ["tv", "Series"], ["upcoming", "Upcoming"], ["out", "Released"]],
     },
     watched: {
-      placeholder: "Search watched titles",
+      placeholder: "Search watched & watching",
       sorts: [["watched", "Watched date"], ["my", "My rating"], ["rating", "IMDb rating"], ["year", "Year"], ["title", "Title"]],
-      chips: [["all", "All"], ["movie", "Movies"], ["tv", "Series"], ["rated", "Rated"], ["unrated", "Not rated"]],
+      chips: [["all", "All"], ["movie", "Movies"], ["tv", "Series"], ["watching", "Watching"], ["rated", "Rated"], ["unrated", "Not rated"]],
     },
   };
-  const BROWSE_CHIPS = [["all", "All"], ["movie", "Movies"], ["tv", "Series"], ["unwatched", "Not watched"], ["watched", "Watched"], ["rated", "Rated by me"]];
+  const BROWSE_CHIPS = [["all", "All"], ["movie", "Movies"], ["tv", "Series"], ["unwatched", "Not watched"], ["watched", "Watched"], ["progress", "Watching"], ["rated", "Rated by me"]];
 
   const state = () => (views.current === "browse" ? filters : views[views.current]);
 
@@ -255,7 +299,7 @@
   // ------------------------------------------------------------------ filtering
   function activeFilterCount() {
     const d = DEFAULT_FILTERS(); let n = 0;
-    for (const k of ["types", "regions", "genres", "certs"]) if (filters[k].length) n++;
+    for (const k of ["types", "regions", "langs", "services", "genres", "certs"]) if (filters[k].length) n++;
     for (const k of ["yearMin", "yearMax", "runtimeMin", "runtimeMax"]) if (filters[k] != null) n++;
     for (const k of ["ratingMin", "votesMin", "watched", "mine"]) if (filters[k] !== d[k]) n++;
     return n;
@@ -265,6 +309,11 @@
     const F = filters, u = user[t.id];
     if (F.types.length && !F.types.includes(t.type)) return false;
     if (F.regions.length && !F.regions.includes(t.region)) return false;
+    if (F.langs.length && !F.langs.includes(t.lang)) return false;
+    if (F.services.length) {
+      const w = watch?.titles[t.num];
+      if (!w || !F.services.some((id) => w[0].includes(id))) return false;
+    }
     if (F.genres.length) {
       const ok = F.genreMode === "all" ? F.genres.every((g) => t.genres.includes(g)) : F.genres.some((g) => t.genres.includes(g));
       if (!ok) return false;
@@ -278,6 +327,7 @@
     if (F.certs.length && !F.certs.includes(t.cert)) return false;
     if (F.watched === "yes" && !(u && u.w)) return false;
     if (F.watched === "no" && u && u.w) return false;
+    if (F.watched === "progress" && !(u && u.p && !u.w)) return false;
     if (F.mine === "rated" && !(u && u.r)) return false;
     if (F.mine === "unrated" && u && u.r) return false;
     if (typeof F.mine === "number" && !(u && u.r >= F.mine)) return false;
@@ -304,8 +354,8 @@
         (S.chip === "all" || (S.chip === "listed" ? user[t.id]?.l : t.region === S.chip)));
       key = { date: (t) => Date.parse(t.date) - t.pop / 1e6, pop: (t) => t.pop }[S.sort];
     } else {
-      const flagKey = v === "watchlist" ? "l" : "w";
-      list = Object.keys(user).filter((id) => user[id][flagKey]).map(lookup).filter(Boolean).filter((t) => {
+      const keep = v === "watchlist" ? (u) => u.l : (u) => u.w || u.p;
+      list = Object.keys(user).filter((id) => keep(user[id])).map(lookup).filter(Boolean).filter((t) => {
         if (!hit(t, words)) return false;
         const u = user[t.id];
         switch (S.chip) {
@@ -313,6 +363,7 @@
           case "tv": return isSeries(t);
           case "upcoming": return !!t.upcoming;
           case "out": return !t.upcoming;
+          case "watching": return !!u.p && !u.w;
           case "rated": return !!u.r;
           case "unrated": return !u.r;
           default: return true;
@@ -320,7 +371,7 @@
       });
       key = {
         added: (t) => (user[t.id].la ? Date.parse(user[t.id].la) : 0) + (user[t.id].u || 0) / 1e13,
-        watched: (t) => (user[t.id].d ? Date.parse(user[t.id].d) : 0) + (user[t.id].u || 0) / 1e13,
+        watched: (t) => { const u = user[t.id], d = u.w ? u.d : u.p?.d; return (d ? Date.parse(d) : 0) + (u.u || 0) / 1e13; },
         my: (t) => (user[t.id].r || 0) * 100 + (t.rating || 0),
         rating: (t) => (t.rating || 0) * 1e8 + Math.min(t.votes || 0, 9999999),
         year: (t) => t.year || 0,
@@ -431,7 +482,7 @@
     const v = views.current, q = state().q;
     if (q) return "Nothing matches your search.";
     if (v === "watchlist") return "Your watchlist is empty.<br>Open any title (or an upcoming movie) and tap <b>🔖 Add to watchlist</b>.";
-    if (v === "watched") return "Nothing marked as watched yet.<br>Open a title and tap <b>Mark as watched</b>, then rate it.";
+    if (v === "watched") return "Nothing watched yet.<br>Open a title and tap <b>Mark as watched</b> (and rate it), or track a series' episodes.";
     if (v === "upcoming") return upcoming?.missing
       ? "Upcoming movies aren't available yet.<br>They are added by the nightly build (needs the TMDB key)."
       : upcoming ? "No upcoming movies match." : "Loading…";
@@ -492,6 +543,7 @@
         : v === "watched" ? `<span class="stub">Not rated</span>` : "",
       u.w && v !== "watched" ? `<span class="seen">✓ Watched</span>` : "",
       u.l && v !== "watchlist" ? `<span class="listed">🔖 Watchlist</span>` : "",
+      streamLogos(t),
     ].join("");
     return `<li class="card" data-id="${esc(t.id)}">
       ${posterHTML(t, "w154")}
@@ -501,6 +553,7 @@
         ${genres ? `<div class="meta">${esc(genres)}</div>` : ""}
         ${extra}
         <div class="pills">${pills}</div>
+        ${u.p && !u.w ? progressBar(u.p) : ""}
       </div></li>`;
   }
 
@@ -522,7 +575,7 @@
       : t.rating != null ? `<span class="tscore">★ ${t.rating.toFixed(1)}</span>` : "";
     const sub = [t.upcoming ? fmtDate(t.date, { day: "numeric", month: "short" }) : yearText(t), isSeries(t) ? "Series" : ""].filter(Boolean).join(" · ");
     return `<li class="tile" data-id="${esc(t.id)}">
-      <div class="tposter">${posterHTML(t, "w342")}${score}<div class="tbadges">${myBadges(t, true)}</div></div>
+      <div class="tposter">${posterHTML(t, "w342")}${score}<div class="tbadges">${myBadges(t, true)}</div>${progressMini(t)}</div>
       <div class="ttitle">${esc(t.title)}</div>
       <div class="tmeta">${esc(sub)}${t.country ? ` · ${flag(t.country)}` : ""}</div></li>`;
   }
@@ -545,7 +598,28 @@
       <span class="r-c">${esc(certText(t)) || "—"}</span>
       <span class="r-score">${score}</span>
       <span class="r-c r-votes">${t.votes ? fmtVotes(t.votes) : ""}</span>
-      <span class="r-me">${myBadges(t, true)}</span></li>`;
+      <span class="r-me">${myBadges(t, true)}${progressText(t)}</span></li>`;
+  }
+
+  function progressBar(p, big) {
+    const pct = p.t ? Math.min(100, Math.round((100 * p.n) / p.t)) : null;
+    const where = p.s ? `S${p.s} · E${p.e}` : "";
+    const label = [where, p.t ? `${p.n}/${p.t} episodes` : `${p.n || 0} episodes`, pct != null ? `${pct}%` : ""].filter(Boolean).join(" · ");
+    return `<div class="prog${big ? " big" : ""}"><div class="bar"><i style="width:${pct ?? 0}%"></i></div><span>${label}</span></div>`;
+  }
+  function progressMini(t) {
+    const p = user[t.id]?.p; if (!p || user[t.id].w || !p.t) return "";
+    return `<div class="tbar"><i style="width:${Math.min(100, Math.round((100 * p.n) / p.t))}%"></i></div>`;
+  }
+  function progressText(t) {
+    const p = user[t.id]?.p; if (!p || user[t.id].w) return "";
+    return `<span class="ptext">${p.s ? `S${p.s}E${p.e}` : `${p.n} ep`}${p.t ? ` ${Math.round((100 * p.n) / p.t)}%` : ""}</span>`;
+  }
+  function streamLogos(t) {
+    const w = watch?.titles[t.num];
+    if (!w || !w[0].length || views.current === "upcoming") return "";
+    return `<span class="slogos">${w[0].slice(0, 3).map((id) => { const p = watch.providers.get(id);
+      return p?.logo ? `<img src="${POSTER}w45${esc(p.logo)}" alt="${esc(p.name)}" title="${esc(p.name)}" loading="lazy">` : ""; }).join("")}</span>`;
   }
 
   function refreshCard(id) {
@@ -616,6 +690,8 @@
     const regions = counts((t) => t.region);
     const genres = counts((t) => t.genres);
     const certs = counts((t) => t.cert);
+    const langs = counts((t) => t.lang);
+    const svc = watch ? watch.list.filter((p) => p[3] > 0).map((p) => [p[0], p[3]]) : [];
     const certLabel = (i) => { const c = catalog.certs[i]; return `${flag(c.cc)} ${c.value}`; };
     const votes = [0, 1000, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000];
     const seg = (name, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-seg="${name}" data-v="${v}" class="${String(F[name]) === String(v) ? "on" : ""}">${l}</button>`).join("")}</div>`;
@@ -625,6 +701,12 @@
       <div class="fgroup"><h4>Industry / country ${regions.length > 14 ? `<button data-more="regions">Show all</button>` : ""}</h4>
         ${regions.length > 14 ? `<input class="filterinput" data-search="regions" placeholder="Find a country…">` : ""}
         <div class="chips" id="chips-regions">${chipList("regions", regions, (v) => v, 14)}</div></div>
+      <div class="fgroup"><h4>Original language ${langs.length > 16 ? `<button data-more="langs">Show all</button>` : ""}</h4>
+        ${langs.length > 16 ? `<input class="filterinput" data-search="langs" placeholder="Find a language…">` : ""}
+        <div class="chips" id="chips-langs">${chipList("langs", langs, (v) => langNames(v), 16)}</div></div>
+      ${svc.length ? `<div class="fgroup"><h4>Streaming on · ${flag(watch.cc)} ${esc(regionNames(watch.cc))} ${svc.length > 12 ? `<button data-more="services">Show all</button>` : ""}</h4>
+        <div class="chips" id="chips-services">${chipList("services", svc, (id) => watch.providers.get(id)?.name || id, 12)}</div>
+        <p class="note">Subscription and free services. Change the country in your profile.</p></div>` : ""}
       <div class="fgroup"><h4>Genre</h4>
         <div class="chips">${chipList("genres", genres, (v) => catalog.genres[v])}</div>
         <div style="margin-top:8px">${seg("genreMode", [["any", "Match any selected"], ["all", "Match all selected"]])}</div></div>
@@ -642,7 +724,7 @@
       <div class="fgroup"><h4>Age rating (home country) ${certs.length > 24 ? `<button data-more="certs">Show all</button>` : ""}</h4>
         <div class="chips" id="chips-certs">${chipList("certs", certs, certLabel, 24)}</div>
         <p class="note">From each title's home country (CBFC, MPA, BBFC, KMRB…). Falls back to the US rating where the home country has none.</p></div>
-      <div class="fgroup"><h4>Watched</h4>${seg("watched", [["any", "Any"], ["no", "Not watched"], ["yes", "Watched"]])}</div>
+      <div class="fgroup"><h4>Watched</h4>${seg("watched", [["any", "Any"], ["no", "Not watched"], ["progress", "Watching"], ["yes", "Watched"]])}</div>
       <div class="fgroup"><h4>My rating</h4>${seg("mine", [["any", "Any"], ["rated", "Rated"], ["unrated", "Unrated"], [7, "7+"], [9, "9+"]])}</div>`;
   }
 
@@ -675,7 +757,7 @@
     }
     if (el.dataset.search) {
       const q = fold(el.value);
-      $$("#chips-" + el.dataset.search + " .chip").forEach((c) => (c.hidden = q ? !fold(c.dataset.v).includes(q) : !!c.dataset.x && !c.classList.contains("on")));
+      $$("#chips-" + el.dataset.search + " .chip").forEach((c) => (c.hidden = q ? !fold(c.textContent).includes(q) : !!c.dataset.x && !c.classList.contains("on")));
       return;
     }
     filtersChanged();
@@ -718,6 +800,7 @@
     tv: () => { filters.types = ["tvSeries", "tvMiniSeries"]; },
     unwatched: () => { filters.watched = "no"; },
     watched: () => { filters.watched = "yes"; },
+    progress: () => { filters.watched = "progress"; },
     rated: () => { filters.mine = "rated"; },
   };
   $("#quick").addEventListener("click", (e) => {
@@ -728,7 +811,7 @@
       S.chip = S.chip === k ? "all" : k;
     } else if (b.classList.contains("on") && k !== "all") {           // toggle off
       if (k === "movie" || k === "tv") filters.types = [];
-      if (k === "watched" || k === "unwatched") filters.watched = "any";
+      if (k === "watched" || k === "unwatched" || k === "progress") filters.watched = "any";
       if (k === "rated") filters.mine = "any";
     } else QUICK[k]();
     render();
@@ -737,7 +820,7 @@
     const ty = filters.types.slice().sort().join();
     const on = {
       movie: ty === "movie", tv: ty === "tvMiniSeries,tvSeries", watched: filters.watched === "yes",
-      unwatched: filters.watched === "no", rated: filters.mine === "rated",
+      unwatched: filters.watched === "no", progress: filters.watched === "progress", rated: filters.mine === "rated",
     };
     on.all = !ty && filters.watched === "any" && filters.mine === "any";
     $$("#quick [data-quick]").forEach((b) => b.classList.toggle("on", !!on[b.dataset.quick]));
@@ -750,16 +833,94 @@
     renderDetail(t);
     openSheet("sheetDetail");
     $("#detailBody").scrollTop = 0;
-    fillOverview(t);
+    if (!details.has(id)) {
+      detailFor(t).then((d) => {
+        details.set(id, d);
+        if (openId === id) rerenderDetail();
+      });
+    }
   }
 
-  function fillOverview(t) {
-    overviewFor(t).then((txt) => {
-      if (openId !== t.id) return;
-      const o = $("#overview"); if (!o) return;
-      o.classList.remove("loading");
-      o.textContent = txt || "No overview available.";
-    });
+  function rerenderDetail() {
+    const t = lookup(openId); if (!t) return;
+    const body = $("#detailBody"), y = body.scrollTop;
+    renderDetail(t);
+    body.scrollTop = y;
+  }
+
+  function watchHTML(t, d) {
+    if (t.upcoming || t.stub) return "";
+    const cc = watch?.cc;
+    let body;
+    if (!watch || watch.missing) body = `<p class="note">Where-to-watch data isn't available yet. It is added by the nightly build.</p>`;
+    else {
+      const w = watch.titles[t.num];
+      const prov = (id) => { const p = watch.providers.get(id);
+        return `<span class="prov">${p?.logo ? `<img src="${POSTER}w92${esc(p.logo)}" alt="" loading="lazy">` : ""}${esc(p?.name || "Service " + id)}</span>`; };
+      const row = (label, ids) => (ids && ids.length ? `<div class="wrow"><span class="wlabel">${label}</span><div class="wprov">${ids.map(prov).join("")}</div></div>` : "");
+      body = w ? row("Stream", w[0]) + row("Rent", w[1]) + row("Buy", w[2])
+        : `<p class="note">Not on any streaming, rental or purchase service in ${esc(regionNames(cc))} right now.</p>`;
+    }
+    const k = d?.k;
+    const link = k && cc ? `https://www.themoviedb.org/${k[0] === "m" ? "movie" : "tv"}/${k.slice(1)}/watch?locale=${cc}` : null;
+    const langs = !d ? "Loading…" : d.sl && d.sl.length ? [...new Set(d.sl.map(langNames))].join(", ") : t.lang ? langNames(t.lang) : "—";
+    return `<div class="dsection"><h4>Where to watch${cc ? ` · ${flag(cc)} ${esc(regionNames(cc))}` : ""}</h4>${body}
+      <p class="wlangs"><b>Languages:</b> ${esc(langs)}</p>
+      <p class="note">Languages are the title's original spoken languages (TMDB). Each service's own dubs and subtitles
+        aren't published in any free data source, so check in the app.
+        ${link ? `<a href="${link}" target="_blank" rel="noopener">All offers &amp; links ↗</a> · ` : ""}Streaming data: JustWatch via TMDB.</p></div>`;
+  }
+
+  // ---- series progress
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  function posOf(n, ss) {          // episode count -> { s, e }
+    if (n <= 0) return { s: 1, e: 0 };
+    let left = n;
+    for (let i = 0; i < ss.length; i++) { if (left <= ss[i]) return { s: i + 1, e: left }; left -= ss[i]; }
+    return { s: ss.length, e: ss[ss.length - 1] };
+  }
+  function progressHTML(t, d) {
+    if (!isSeries(t) || t.upcoming) return "";
+    const u = user[t.id] || {}, p = u.p;
+    const head = `<h4>Progress ${p ? `<button class="linkbtn" data-prog="clear" style="float:right;text-transform:none">Reset</button>` : ""}</h4>`;
+    if (!d) return `<div class="dsection">${head}<p class="note">Loading seasons…</p></div>`;
+    const bar = p ? progressBar(p, true) : `<p class="note">Track how far you've got. The progress bar shows on the title's card.</p>`;
+    const ss = d.ss;
+    if (ss && ss.length) {
+      const cur = p && p.s ? { s: Math.min(p.s, ss.length), e: Math.min(p.e, ss[Math.min(p.s, ss.length) - 1]) } : { s: 1, e: 0 };
+      return `<div class="dsection">${head}${bar}
+        <div class="prog-ctrl">
+          <label>Season <select id="pSeason">${ss.map((n, i) => `<option value="${i + 1}"${i + 1 === cur.s ? " selected" : ""}>${i + 1} · ${n} ep</option>`).join("")}</select></label>
+          <label>Last episode <select id="pEpisode">${Array.from({ length: ss[cur.s - 1] + 1 }, (_, i) => `<option value="${i}"${i === cur.e ? " selected" : ""}>${i === 0 ? "None yet" : i}</option>`).join("")}</select></label>
+        </div>
+        <div class="prog-btns"><button data-prog="-1">− 1 ep</button><button data-prog="+1">+ 1 ep</button>
+          <button data-prog="season">Season done</button><button data-prog="all">All done</button></div>
+        <p class="note">${ss.length} season${ss.length === 1 ? "" : "s"} · ${sum(ss)} episodes (TMDB).</p></div>`;
+    }
+    return `<div class="dsection">${head}${bar}
+      <div class="prog-ctrl">
+        <label>Episodes watched <input type="number" inputmode="numeric" min="0" id="pDone" value="${p?.n ?? ""}"></label>
+        <label>Total episodes <input type="number" inputmode="numeric" min="0" id="pTotal" value="${p?.t ?? ""}" placeholder="optional"></label>
+      </div>
+      <div class="prog-btns"><button data-prog="-1">− 1 ep</button><button data-prog="+1">+ 1 ep</button></div>
+      <p class="note">Season details aren't available for this title yet, so enter the numbers yourself.</p></div>`;
+  }
+
+  function setProgress(t, n, total, extra = {}) {
+    const ss = details.get(t.id)?.ss;
+    total = ss && ss.length ? sum(ss) : total || null;
+    n = Math.max(0, Math.round(n || 0));
+    if (total) n = Math.min(n, total);
+    const pos = ss && ss.length ? posOf(n, ss) : {};
+    const prog = { ...pos, n, t: total, d: today(), ...extra };
+    if (total && n >= total) {
+      const wasListed = !!user[t.id]?.l;
+      setUser(t.id, { p: prog, w: true, d: today(), l: false });
+      toast(`Finished! Marked as watched${wasListed ? " · removed from watchlist" : ""}`);
+    } else {
+      setUser(t.id, { p: prog, w: false });
+      toast(pos.s ? `Up to S${pos.s} · E${pos.e}` : `${n} episodes watched`);
+    }
   }
 
   function renderDetail(t) {
@@ -797,6 +958,7 @@
         ${u.w ? `<input type="date" id="watchDate" value="${esc(u.d || "")}" max="${today()}" aria-label="Watched on">` : ""}
       </div>${u.w ? "" : listBtn}</div>`;
     }
+    const d = details.get(t.id);
     const imdbId = t.imdb || (/^tt\d+$/.test(t.id) ? t.id : null);
     const tmdbLink = t.tmdb ? `https://www.themoviedb.org/movie/${t.tmdb}`
       : imdbId ? `https://www.themoviedb.org/redirect?external_source=imdb_id&external_id=${imdbId}` : null;
@@ -807,8 +969,10 @@
           ${t.orig ? `<div class="orig">${esc(t.orig)}</div>` : ""}
           <div class="facts">${facts.map(([k, v], i) => `<div>${i === 0 ? `<b>${k}</b>${v ? ` · ${v}` : ""}` : `${k}: ${v}`}</div>`).join("")}</div>
         </div></div>
-      <p class="overview loading" id="overview">Loading overview…</p>
+      <p class="overview${d ? "" : " loading"}" id="overview">${d ? esc(d.o || "No overview available.") : "Loading overview…"}</p>
       ${actions}
+      ${progressHTML(t, d)}
+      ${watchHTML(t, d)}
       <div class="links">
         ${imdbId ? `<a href="https://www.imdb.com/title/${imdbId}/" target="_blank" rel="noopener">IMDb ↗</a>` : ""}
         ${tmdbLink ? `<a href="${tmdbLink}" target="_blank" rel="noopener">TMDB ↗</a>` : ""}
@@ -822,7 +986,8 @@
     if (!cur.r) delete cur.r;
     if (!cur.w) { delete cur.w; delete cur.d; }
     if (!cur.l) { delete cur.l; delete cur.la; }
-    if (!cur.r && !cur.w && !cur.l) delete user[id]; else user[id] = cur;
+    if (!cur.p) delete cur.p;
+    if (!cur.r && !cur.w && !cur.l && !cur.p) delete user[id]; else user[id] = cur;
     saveUser();
     refreshCard(id);
     updateCounts();
@@ -838,20 +1003,46 @@
     } else if (e.target.closest("#btnWatched")) {
       const w = !user[t.id]?.w;
       const wasListed = !!user[t.id]?.l;
-      setUser(t.id, w ? { w, d: today(), l: false } : { w: false });
+      const patch = w ? { w, d: today(), l: false } : { w: false };
+      const ss = details.get(t.id)?.ss;
+      if (w && isSeries(t) && ss && ss.length) patch.p = { ...posOf(sum(ss), ss), n: sum(ss), t: sum(ss), d: today() };
+      setUser(t.id, patch);
       toast(w ? (wasListed ? "Marked as watched · removed from watchlist" : "Marked as watched") : "Marked as not watched");
+    } else if (e.target.closest("[data-prog]")) {
+      const a = e.target.closest("[data-prog]").dataset.prog;
+      const p = user[t.id]?.p || { n: 0 };
+      const ss = details.get(t.id)?.ss;
+      if (a === "clear") { setUser(t.id, { p: null }); toast("Progress reset"); }
+      else if (a === "+1" || a === "-1") setProgress(t, (p.n || 0) + (a === "+1" ? 1 : -1), p.t);
+      else if (a === "all" && ss) setProgress(t, sum(ss));
+      else if (a === "season" && ss) {
+        const cur = posOf(p.n || 0, ss);
+        const endOf = (s) => sum(ss.slice(0, s));
+        setProgress(t, (p.n || 0) >= endOf(cur.s) ? endOf(Math.min(cur.s + 1, ss.length)) : endOf(cur.s));
+      }
     } else if (e.target.closest("#btnList")) {
       const l = !user[t.id]?.l;
       setUser(t.id, { l, la: l ? today() : null });
       toast(l ? "Added to watchlist" : "Removed from watchlist");
     } else return;
-    const o = $("#overview"), txt = o.textContent, loading = o.classList.contains("loading");
-    renderDetail(t);
-    if (!loading) { $("#overview").textContent = txt; $("#overview").classList.remove("loading"); }
-    else fillOverview(t);
+    rerenderDetail();
   });
   $("#detailBody").addEventListener("change", (e) => {
-    if (e.target.id === "watchDate" && openId) setUser(openId, { w: true, d: e.target.value || null });
+    if (!openId) return;
+    const t = lookup(openId);
+    if (e.target.id === "watchDate") setUser(openId, { w: true, d: e.target.value || null });
+    else if (e.target.id === "pSeason" || e.target.id === "pEpisode") {
+      const ss = details.get(openId)?.ss; if (!ss) return;
+      const s = Number($("#pSeason").value);
+      let ep = Number($("#pEpisode").value);
+      if (e.target.id === "pSeason") ep = Math.min(ep, ss[s - 1]);
+      setProgress(t, sum(ss.slice(0, s - 1)) + ep, null, { s, e: ep });
+      rerenderDetail();
+    } else if (e.target.id === "pDone" || e.target.id === "pTotal") {
+      const n = Number($("#pDone").value) || 0, total = Number($("#pTotal").value) || null;
+      if (!n && !total) setUser(openId, { p: null }); else setProgress(t, n, total);
+      rerenderDetail();
+    }
   });
 
   // ------------------------------------------------------------------ menu
@@ -866,7 +1057,7 @@
         <div class="stat"><b>${listed}</b><span>Watchlist</span></div>
         <div class="stat"><b>${avg}</b><span>My avg (${rated.length})</span></div>
       </div>
-      <p class="note">Ratings, watched flags and your watchlist are stored on this device only. Export a backup regularly, and import it on another device to copy them over.</p>
+      <p class="note">Profile <b>${esc(activeProfile().emoji)} ${esc(activeProfile().name)}</b>: ratings, watched titles, progress and watchlist are stored on this device only. Export a backup regularly, and import it on another device to copy them over.</p>
       <div class="dsection menu-actions">
         <button class="secondary" id="mExport">⬇ Export my data (JSON)</button>
         <button class="secondary" id="mImport">⬆ Import / merge a backup</button>
@@ -882,9 +1073,12 @@
   $("#menuBody").addEventListener("click", (e) => {
     const id = e.target.closest("button")?.id;
     if (id === "mExport") {
-      const blob = new Blob([JSON.stringify({ app: "movie-tracker", v: 1, exported: new Date().toISOString(), user }, null, 1)], { type: "application/json" });
+      const prof = activeProfile();
+      const blob = new Blob([JSON.stringify({ app: "movie-tracker", v: 1, exported: new Date().toISOString(),
+        profile: { name: prof.name, emoji: prof.emoji }, user }, null, 1)], { type: "application/json" });
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob); a.download = `movie-tracker-backup-${today()}.json`;
+      a.href = URL.createObjectURL(blob);
+      a.download = `movie-tracker-${prof.name.replace(/[^\w-]+/g, "_").toLowerCase()}-${today()}.json`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } else if (id === "mImport") $("#fileImport").click();
@@ -909,6 +1103,128 @@
     try { useCatalog(decode(JSON.parse(await file.text()))); closeSheet("sheetMenu"); toast("Catalog loaded"); }
     catch (err) { toast("That file is not a catalog (titles.json)"); console.error(err); }
   };
+
+  // ------------------------------------------------------------------ profiles
+  const avatarHTML = (p, cls = "") => `<span class="avatar ${cls}" style="--av:${COLORS[p.color % COLORS.length]}">${esc(p.emoji)}</span>`;
+  function updateAvatar() {
+    const p = activeProfile();
+    $("#btnProfile").innerHTML = avatarHTML(p);
+    $("#btnProfile").title = `Profile: ${p.name}`;
+  }
+  function profileStats(id) {
+    const data = id === profiles.active ? user : loadJSON(userKey(id), {});
+    const v = Object.values(data);
+    return `${v.filter((u) => u.w).length} watched · ${v.filter((u) => u.p && !u.w).length} watching · ${v.filter((u) => u.l).length} on watchlist`;
+  }
+  function switchProfile(id, quiet) {
+    if (!profiles.list.some((p) => p.id === id)) return;
+    profiles.active = id; saveProfiles();
+    user = loadJSON(userKey(id), {});
+    updateAvatar(); updateCounts();
+    loadWatch();
+    if (catalog) render();
+    if (!quiet) toast(`Hi ${activeProfile().name}!`);
+  }
+  let editing = null;   // profile id being edited, "new", or null
+  function renderProfiles() {
+    const body = $("#profilesBody");
+    if (editing) {
+      const p = editing === "new"
+        ? { id: "new", name: "", emoji: AVATARS[profiles.list.length % AVATARS.length], color: profiles.list.length % COLORS.length, country: null }
+        : profiles.list.find((x) => x.id === editing);
+      const countries = catalog?.watchCountries || [];
+      body.innerHTML = `
+        <div class="pedit" data-edit="${esc(p.id)}">
+          <div class="pedit-top">${avatarHTML(p, "big")}<input id="pName" maxlength="24" placeholder="Name" value="${esc(p.name)}" autocomplete="off"></div>
+          <h4>Avatar</h4><div class="emojis">${AVATARS.map((a) => `<button data-emoji="${a}" class="${a === p.emoji ? "on" : ""}">${a}</button>`).join("")}</div>
+          <h4>Colour</h4><div class="colors">${COLORS.map((c, i) => `<button data-color="${i}" class="${i === p.color ? "on" : ""}" style="--av:${c}" aria-label="Colour ${i + 1}"></button>`).join("")}</div>
+          <h4>Where-to-watch country</h4>
+          <select id="pCountry"><option value="">Automatic${countries.length ? ` (${esc(regionNames(watchCountry() || countries[0]))})` : ""}</option>
+            ${countries.map((c) => `<option value="${c}"${p.country === c ? " selected" : ""}>${flag(c)} ${esc(regionNames(c))}</option>`).join("")}</select>
+          <p class="note">${countries.length ? "Streaming services differ by country." : "Available after the nightly build adds where-to-watch data."}</p>
+          <div class="pedit-actions">
+            <button class="primary" id="pSave">${p.id === "new" ? "Create profile" : "Save"}</button>
+            <button class="secondary" id="pCancel">Cancel</button>
+            ${p.id !== "new" && profiles.list.length > 1 ? `<button class="danger" id="pDelete">Delete profile</button>` : ""}
+          </div>
+        </div>`;
+      return;
+    }
+    body.innerHTML = `<div class="plist">${profiles.list.map((p) => `
+        <div class="prow${p.id === profiles.active ? " on" : ""}" data-pick="${esc(p.id)}">
+          ${avatarHTML(p)}<div class="pinfo"><b>${esc(p.name)}</b><span>${profileStats(p.id)}</span></div>
+          ${p.id === profiles.active ? `<span class="pactive">Active</span>` : ""}
+          <button class="linkbtn" data-editp="${esc(p.id)}">Edit</button></div>`).join("")}</div>
+      <button class="secondary addp" id="pAdd">＋ Add profile</button>
+      <p class="note">Each profile has its own ratings, watched list, series progress, watchlist and country.
+        Filters and view settings are shared. Profiles live on this device; use ⋮ → Export to copy one to another device.</p>`;
+  }
+  $("#btnProfile").onclick = () => { editing = null; renderProfiles(); openSheet("sheetProfiles"); };
+  $("#profilesBody").addEventListener("click", (e) => {
+    const b = e.target.closest("button, [data-pick]"); if (!b) return;
+    const form = $(".pedit");
+    if (b.dataset.editp) { editing = b.dataset.editp; renderProfiles(); return; }
+    if (b.dataset.pick) { if (b.dataset.pick !== profiles.active) switchProfile(b.dataset.pick); closeSheet("sheetProfiles"); return; }
+    if (b.id === "pAdd") { editing = "new"; renderProfiles(); $("#pName").focus(); return; }
+    if (b.dataset.emoji) { $$("[data-emoji]", form).forEach((x) => x.classList.toggle("on", x === b)); $(".pedit-top .avatar").textContent = b.dataset.emoji; return; }
+    if (b.dataset.color) { $$("[data-color]", form).forEach((x) => x.classList.toggle("on", x === b)); $(".pedit-top .avatar").style.setProperty("--av", COLORS[b.dataset.color]); return; }
+    if (b.id === "pCancel") { editing = null; renderProfiles(); return; }
+    if (b.id === "pSave") {
+      const name = $("#pName").value.trim() || "Profile " + (profiles.list.length + (editing === "new" ? 1 : 0));
+      const emoji = $("[data-emoji].on", form)?.dataset.emoji || AVATARS[0];
+      const color = Number($("[data-color].on", form)?.dataset.color || 0);
+      const country = $("#pCountry").value || null;
+      if (editing === "new") {
+        const id = "p" + Date.now().toString(36);
+        profiles.list.push({ id, name, emoji, color, country });
+        saveProfiles(); editing = null;
+        switchProfile(id);
+        closeSheet("sheetProfiles");
+        return;
+      }
+      Object.assign(profiles.list.find((x) => x.id === editing), { name, emoji, color, country });
+      saveProfiles(); editing = null;
+      updateAvatar(); loadWatch(); renderProfiles();
+      toast("Profile saved");
+      return;
+    }
+    if (b.id === "pDelete") {
+      const p = profiles.list.find((x) => x.id === editing);
+      if (!confirm(`Delete profile "${p.name}" and all of its ratings, watched titles and watchlist on this device?`)) return;
+      localStorage.removeItem(userKey(p.id));
+      profiles.list = profiles.list.filter((x) => x.id !== p.id);
+      saveProfiles(); editing = null;
+      if (profiles.active === p.id) switchProfile(profiles.list[0].id, true);
+      renderProfiles(); toast("Profile deleted");
+    }
+  });
+
+  // ------------------------------------------------------------------ splash
+  const splashStart = performance.now();
+  function splashReady(msg) {
+    $("#splashMsg").textContent = msg;
+    const wait = Math.max(0, 1300 - (performance.now() - splashStart));
+    setTimeout(() => {
+      if (profiles.list.length > 1) {
+        $("#splashLoad").hidden = true;
+        const who = $("#splashWho");
+        who.innerHTML = `<h2>Who's watching?</h2><div class="who">${profiles.list.map((p) =>
+          `<button data-who="${esc(p.id)}">${avatarHTML(p, "big")}<span>${esc(p.name)}</span></button>`).join("")}</div>`;
+        who.hidden = false;
+      } else hideSplash();
+    }, wait);
+  }
+  function hideSplash() {
+    const sp = $("#splash");
+    if (!sp || sp.classList.contains("out")) return;
+    sp.classList.add("out");
+    setTimeout(() => sp.remove(), 450);
+  }
+  $("#splashWho").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-who]"); if (!b) return;
+    if (b.dataset.who !== profiles.active) switchProfile(b.dataset.who, true);
+    hideSplash();
+  });
 
   // ------------------------------------------------------------------ wiring
   let qTimer;
@@ -937,15 +1253,23 @@
     pageOf[views.current] = Math.floor(firstIndex / pageSize()) + 1;
     render();
   });
-  window.addEventListener("storage", (e) => { if (e.key === USER_KEY) { user = loadJSON(USER_KEY, {}); updateCounts(); render(); } });
+  window.addEventListener("storage", (e) => {
+    if (e.key === userKey(profiles.active)) { user = loadJSON(e.key, {}); updateCounts(); render({ keepScroll: true }); }
+    if (e.key === PROFILES_KEY) { profiles = loadJSON(PROFILES_KEY, profiles); updateAvatar(); }
+  });
 
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e));
   }
 
   updateCounts();
-  loadCatalog().then((c) => { useCatalog(c); loadUpcoming(); }).catch((e) => {
+  updateAvatar();
+  loadCatalog().then((c) => {
+    useCatalog(c); loadUpcoming(); loadWatch();
+    splashReady(`${c.titles.length.toLocaleString()} titles ready`);
+  }).catch((e) => {
     console.error(e);
+    hideSplash();
     $("#resultCount").textContent = "No catalog";
     const b = $("#banner");
     b.innerHTML = "No catalog found in <code>data/</code>. <button id='bLoad'>Load a titles.json file</button>.";

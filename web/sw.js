@@ -1,5 +1,5 @@
 /* Service worker: offline app shell, network-first catalog, cached posters. */
-const VERSION = "v3";
+const VERSION = "v4";
 const SHELL = `shell-${VERSION}`;
 const DATA = "data";
 const POSTERS = "posters";

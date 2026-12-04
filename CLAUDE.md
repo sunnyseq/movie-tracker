@@ -32,6 +32,13 @@ my own rating, and a "watched" flag. Personal, non-commercial use only. Used mai
 - Sort by IMDb rating, votes, year, my rating, title
 - Tap a title: details, set my rating (1–10), toggle watched
 - Mobile-first UI: cards, slide-up filter panel, installable (PWA)
+- Profiles (device-local): each has its own user data (`mt.user.v1` for the first, `mt.user.v1.<id>` for others),
+  avatar, colour and where-to-watch country; splash screen with "Who's watching?" when there are 2+ profiles.
+- Where to watch: TMDB watch/providers (JustWatch) for `WATCH_COUNTRIES` → `data/watch/<CC>.json`; spoken languages
+  in detail shards (per-service dub/subtitle languages are not available from any free source). Filters: original
+  language, streaming service.
+- Series progress: season/episode picker using TMDB season episode counts (detail shards `ss`), progress bar on cards,
+  "Watching" filter; finishing marks the series watched.
 - Paged results (no infinite scroll): 40/60/100 per page by view; A–Z jump bar when sorted by title.
 - View modes: list / grid (posters) / compact (table on desktop), remembered in localStorage.
 - Responsive: phone = bottom tabs + slide-up sheets; ≥760px = centred dialogs; ≥1100px = left nav rail + docked

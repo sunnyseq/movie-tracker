@@ -50,6 +50,7 @@ jobs:
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           MIN_VOTES: ${{ inputs.min_votes || vars.MIN_VOTES || '1000' }}
+          WATCH_COUNTRIES: ${{ vars.WATCH_COUNTRIES || 'IN,US,GB' }}
         run: python etl/build_catalog.py --out web/data --cache-dir .cache
 
       - name: Save TMDB cache (even if the build was cut short)
