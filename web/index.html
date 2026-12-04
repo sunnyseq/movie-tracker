@@ -16,6 +16,16 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div id="splash" class="splash" role="status">
+    <div class="splash-inner">
+      <img src="icons/icon.svg" class="splash-logo" alt="">
+      <h1>Movie &amp; TV Tracker</h1>
+      <p class="splash-tag">Films and series from every corner of the world</p>
+      <div class="splash-load" id="splashLoad"><span class="spinner"></span><span id="splashMsg">Loading catalog…</span></div>
+      <div class="splash-who" id="splashWho" hidden></div>
+    </div>
+  </div>
+
   <header class="topbar">
     <div class="searchrow">
       <div class="search">
@@ -26,6 +36,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v2H3zm4 6h10v2H7zm3 6h4v2h-4z"/></svg>
         <span id="filterCount" class="badge" hidden></span>
       </button>
+      <button id="btnProfile" class="iconbtn profbtn" aria-label="Profile"></button>
       <button id="btnMenu" class="iconbtn" aria-label="Menu">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm0 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg>
       </button>
@@ -87,6 +98,15 @@
       <button class="linkbtn strong" data-close>Done</button>
     </div>
     <div class="sheet-body" id="menuBody"></div>
+  </section>
+
+  <!-- Profiles sheet -->
+  <section id="sheetProfiles" class="sheet" hidden aria-label="Profiles">
+    <div class="sheet-head">
+      <span></span><h2>Profiles</h2>
+      <button class="linkbtn strong" data-close>Done</button>
+    </div>
+    <div class="sheet-body" id="profilesBody"></div>
   </section>
 
   <input type="file" id="fileImport" accept="application/json,.json" hidden>

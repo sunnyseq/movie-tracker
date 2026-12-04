@@ -202,7 +202,7 @@ def extract_movie(d: dict) -> dict:
     return {
         "tmdb": d.get("id"), "country": country, "lang": d.get("original_language"),
         "poster": d.get("poster_path"), "overview": (d.get("overview") or "").strip(),
-        "cert": cert, "certCountry": cert_cc,
+        "cert": cert, "certCountry": cert_cc, "kind": "movie",
     }
 
 
@@ -213,7 +213,7 @@ def extract_tv(d: dict) -> dict:
     return {
         "tmdb": d.get("id"), "country": country, "lang": d.get("original_language"),
         "poster": d.get("poster_path"), "overview": (d.get("overview") or "").strip(),
-        "cert": cert, "certCountry": cert_cc,
+        "cert": cert, "certCountry": cert_cc, "kind": "tv",
     }
 
 
@@ -238,6 +238,16 @@ class Cache:
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS tmdb (imdb_id TEXT PRIMARY KEY, fetched_at REAL, found INTEGER, data TEXT)"
         )
+        # Fast-changing details (where to watch, spoken languages, seasons) are refreshed on their own schedule.
+        self.db.execute("CREATE TABLE IF NOT EXISTS extra (imdb_id TEXT PRIMARY KEY, fetched_at REAL, data TEXT)")
+
+    def all_extra(self) -> dict[str, tuple[float, dict]]:
+        rows = self.db.execute("SELECT imdb_id, fetched_at, data FROM extra")
+        return {i: (f, json.loads(d)) for i, f, d in rows}
+
+    def put_extra(self, imdb_id: str, data: dict) -> None:
+        self.db.execute("INSERT OR REPLACE INTO extra VALUES (?, ?, ?)",
+                        (imdb_id, time.time(), json.dumps(data, ensure_ascii=False, separators=(",", ":"))))
 
     def all(self) -> dict[str, tuple[float, int, dict | None]]:
         rows = self.db.execute("SELECT imdb_id, fetched_at, found, data FROM tmdb")
@@ -297,6 +307,89 @@ def enrich(titles: list[dict], cache: Cache, tmdb: Tmdb | None, args) -> dict[st
     return {i: d for i, (_, ok, d) in cached.items() if ok and d}
 
 
+# --------------------------------------------------------------------------- where to watch, languages, seasons
+
+def extract_extra(d: dict, countries: list[str]) -> dict:
+    """Spoken languages, season episode counts (TV) and streaming providers for `countries`."""
+    out: dict = {"sl": [l["iso_639_1"] for l in d.get("spoken_languages") or [] if l.get("iso_639_1")]}
+    seasons = sorted((s for s in d.get("seasons") or [] if (s.get("season_number") or 0) > 0 and s.get("episode_count")),
+                     key=lambda s: s["season_number"])
+    if seasons:
+        out["ss"] = [s["episode_count"] for s in seasons]
+    providers = ((d.get("watch/providers") or {}).get("results") or {})
+    wp, meta = {}, {}
+    for cc in countries:
+        r = providers.get(cc)
+        if not r:
+            continue
+
+        def ids(*kinds):
+            seen = []
+            for k in kinds:
+                for p in r.get(k) or []:
+                    meta[p["provider_id"]] = [p.get("provider_name"), p.get("logo_path"), p.get("display_priority", 999)]
+                    if p["provider_id"] not in seen:
+                        seen.append(p["provider_id"])
+            return seen
+
+        entry = {"s": ids("flatrate", "free", "ads"), "r": ids("rent"), "b": ids("buy")}
+        if any(entry.values()):
+            wp[cc] = entry
+    if wp:
+        out["wp"], out["pm"] = wp, {str(k): v for k, v in meta.items()}
+    return out
+
+
+def enrich_extra(titles: list[dict], extra: dict[str, dict], cache: Cache, tmdb: Tmdb | None, args) -> dict[str, dict]:
+    cached = cache.all_extra()
+    countries = args.watch_countries
+    if tmdb and countries:
+        now = time.time()
+        known = [t for t in titles if extra.get(t["id"], {}).get("tmdb")]
+        new = sorted((t for t in known if t["id"] not in cached), key=lambda t: -t["votes"])
+        stale = sorted((t for t in known if t["id"] in cached and now - cached[t["id"]][0] > args.watch_refresh_days * 86400),
+                       key=lambda t: cached[t["id"]][0])[: args.max_watch_refresh]
+        todo = new + stale
+        if args.max_new is not None:
+            todo = todo[: args.max_new + len(stale)]
+        log(f"Where-to-watch ({','.join(countries)}): {len(cached):,} cached, {len(new):,} new, "
+            f"{len(stale):,} to refresh -> {len(todo):,} lookups")
+
+        def one(t):
+            e = extra[t["id"]]
+            kind = e.get("kind") or ("movie" if t["type"] == 0 else "tv")
+            d = tmdb.get(f"/{kind}/{e['tmdb']}", append_to_response="watch/providers")
+            return extract_extra(d, countries) if d else {}
+
+        done = failed = 0
+        started = time.time()
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            futs = {pool.submit(one, t): t["id"] for t in todo}
+            for fut in as_completed(futs):
+                imdb_id = futs[fut]
+                try:
+                    data = fut.result()
+                    cache.put_extra(imdb_id, data)
+                    cached[imdb_id] = (time.time(), data)
+                except SystemExit:
+                    pool.shutdown(cancel_futures=True)
+                    cache.commit()
+                    raise
+                except Exception as e:
+                    failed += 1
+                    if failed <= 5:
+                        log(f"  {imdb_id}: {e}")
+                done += 1
+                if done % 1000 == 0:
+                    cache.commit()
+                    rate = done / max(time.time() - started, 1e-6)
+                    log(f"  {done:,}/{len(todo):,} ({rate:.0f}/s, ~{(len(todo) - done) / rate / 60:.0f} min left)")
+        cache.commit()
+        if failed:
+            log(f"  {failed} lookups failed (will retry next run)")
+    return {i: d for i, (_, d) in cached.items()}
+
+
 # --------------------------------------------------------------------------- output
 
 class Lookup:
@@ -321,10 +414,15 @@ def write_json(path: Path, obj) -> None:
     tmp.replace(path)
 
 
-def build_output(titles: list[dict], extra: dict[str, dict], out: Path, min_votes: int) -> None:
+def build_output(titles: list[dict], extra: dict[str, dict], out: Path, min_votes: int,
+                 more: dict[str, dict] | None = None, watch_countries: list[str] | None = None) -> None:
+    more = more or {}
+    watch_countries = watch_countries or []
     genres, countries, langs, certs = Lookup(), Lookup(), Lookup(), Lookup()
     rows = []
-    shards: list[dict[str, str]] = [{} for _ in range(DETAIL_SHARDS)]
+    shards: list[dict[str, dict]] = [{} for _ in range(DETAIL_SHARDS)]
+    watch = {cc: {"titles": {}, "count": {}} for cc in watch_countries}
+    provider_meta: dict[str, list] = {}
     titles.sort(key=lambda t: -t["votes"])
     for t in titles:
         e = extra.get(t["id"], {})
@@ -335,8 +433,24 @@ def build_output(titles: list[dict], extra: dict[str, dict], out: Path, min_vote
             [genres(g) for g in t["genres"]], t["rating"], t["votes"],
             countries(e.get("country")), langs(e.get("lang")), certs(cert), e.get("poster"),
         ])
+        m = more.get(t["id"], {})
+        detail = {}
         if e.get("overview"):
-            shards[num % DETAIL_SHARDS][str(num)] = e["overview"]
+            detail["o"] = e["overview"]
+        if e.get("tmdb"):
+            detail["k"] = ("m" if (e.get("kind") or ("movie" if t["type"] == 0 else "tv")) == "movie" else "t") + str(e["tmdb"])
+        if m.get("sl"):
+            detail["sl"] = m["sl"]
+        if m.get("ss") and t["type"] != 0:
+            detail["ss"] = m["ss"]
+        if detail:
+            shards[num % DETAIL_SHARDS][str(num)] = detail
+        provider_meta.update(m.get("pm") or {})
+        for cc, entry in (m.get("wp") or {}).items():
+            if cc in watch:
+                watch[cc]["titles"][str(num)] = [entry.get("s", []), entry.get("r", []), entry.get("b", [])]
+                for pid in entry.get("s", []):
+                    watch[cc]["count"][pid] = watch[cc]["count"].get(pid, 0) + 1
 
     catalog = {
         "v": FORMAT_VERSION,
@@ -347,9 +461,23 @@ def build_output(titles: list[dict], extra: dict[str, dict], out: Path, min_vote
         "types": ["movie", "tvSeries", "tvMiniSeries"],
         "genres": genres.items, "countries": countries.items, "langs": langs.items, "certs": certs.items,
         "shards": DETAIL_SHARDS,
+        "watch": [cc for cc in watch_countries if watch[cc]["titles"]],
         "rows": rows,
     }
     write_json(out / "titles.json", catalog)
+    for cc, w in watch.items():
+        if not w["titles"]:
+            continue
+        used = {pid for entry in w["titles"].values() for part in entry for pid in part}
+        providers = sorted(
+            ([pid, *(provider_meta.get(str(pid)) or [str(pid), None, 999])[:2], w["count"].get(pid, 0)] for pid in used),
+            key=lambda p: (-p[3], p[1] or ""))
+        write_json(out / "watch" / f"{cc}.json", {
+            "country": cc, "generated": catalog["generated"],
+            "providers": providers,  # [id, name, logo_path, titles streaming]
+            "titles": w["titles"],   # num -> [stream ids, rent ids, buy ids]
+        })
+        log(f"Wrote {out / 'watch' / (cc + '.json')}: {len(w['titles']):,} titles with providers, {len(providers)} services")
     for i, shard in enumerate(shards):
         write_json(out / "details" / f"{i:02d}.json", shard)
     size = (out / "titles.json").stat().st_size / 1e6
@@ -434,6 +562,10 @@ def main(argv=None) -> None:
     p.add_argument("--retry-missing-days", type=float, default=30, help="retry titles TMDB did not know after this")
     p.add_argument("--max-refresh", type=int, default=1500, help="max stale titles to re-fetch per run")
     p.add_argument("--upcoming-days", type=int, default=365, help="upcoming movies window (0 = skip)")
+    p.add_argument("--watch-countries", default=os.environ.get("WATCH_COUNTRIES", "IN,US,GB"),
+                   help="comma-separated countries for where-to-watch data ('' = skip)")
+    p.add_argument("--watch-refresh-days", type=float, default=10, help="re-fetch where-to-watch data older than this")
+    p.add_argument("--max-watch-refresh", type=int, default=8000, help="max stale where-to-watch lookups per run")
     args = p.parse_args(argv)
 
     files = download_imdb(args.cache_dir / "imdb", args.imdb_max_age_hours)
@@ -444,8 +576,10 @@ def main(argv=None) -> None:
     if not key and not args.no_tmdb:
         log("WARNING: TMDB_API_KEY not set - building without countries/posters/certificates")
     cache = Cache(args.cache_dir / "tmdb_cache.sqlite")
+    args.watch_countries = [c.strip().upper() for c in args.watch_countries.split(",") if c.strip()]
     extra = enrich(titles, cache, tmdb, args)
-    build_output(titles, extra, args.out, args.min_votes)
+    more = enrich_extra(titles, extra, cache, tmdb, args)
+    build_output(titles, extra, args.out, args.min_votes, more, args.watch_countries)
     if tmdb and args.upcoming_days > 0:
         try:
             build_upcoming(tmdb, args.out, args.upcoming_days)
