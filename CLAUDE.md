@@ -11,6 +11,8 @@ my own rating, and a "watched" flag. Personal, non-commercial use only. Used mai
   KMRB for Korea, ...). If that country has none, fall back to the US rating and show which country it came from.
 - **TV shows**: a "watched" toggle for the whole show, plus optional season/episode progress (see below).
 - Dev environment: WSL on Windows + Docker Desktop, Python available.
+- **Git workflow (owner's decision, 2026-12-04): commit and push directly to `main`, no pull requests.**
+  Each push to `main` that touches `web/`, `etl/` or the workflow redeploys the site (about 3 minutes).
 
 ## Data sources
 1. **IMDb non-commercial datasets** (https://datasets.imdbws.com/, refreshed daily):
